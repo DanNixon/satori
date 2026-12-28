@@ -1,0 +1,30 @@
+[package]
+name = "satori-camera-simulator"
+license.workspace = true
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ab_glyph.workspace = true
+bytes.workspace = true
+clap.workspace = true
+ffmpeg-next.workspace = true
+git-version.workspace = true
+image.workspace = true
+imageproc.workspace = true
+jiff.workspace = true
+miette = { workspace = true, features = ["fancy"] }
+qrcode.workspace = true
+rtmp.workspace = true
+satori-common.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing-subscriber.workspace = true
+tracing.workspace = true
+xrtsp.workspace = true
+xiu-codec.workspace = true
+xiu-core.workspace = true
+
+[lints.rust]
+unused_results = "deny"
+unused_crate_dependencies = "deny"
