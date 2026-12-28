@@ -463,10 +463,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
 dependencies = [
  "iana-time-zone",
- "js-sys",
  "num-traits",
  "serde",
- "wasm-bindgen",
  "windows-link 0.2.1",
 ]
 
@@ -3436,7 +3434,6 @@ version = "0.3.1"
 dependencies = [
  "axum",
  "bytes",
- "chrono",
  "clap",
  "futures",
  "git-version",
@@ -3483,11 +3480,12 @@ dependencies = [
 name = "satori-common"
 version = "0.3.1"
 dependencies = [
- "chrono",
+ "jiff 1.1.1",
  "m3u8-rs",
  "miette",
  "regex",
  "serde",
+ "serde_json",
  "serde_with",
  "tokio",
  "toml",
@@ -3500,9 +3498,9 @@ name = "satori-event-processor"
 version = "0.3.1"
 dependencies = [
  "axum",
- "chrono",
  "clap",
  "git-version",
+ "jiff 1.1.1",
  "m3u8-rs",
  "metrics",
  "metrics-exporter-prometheus",
@@ -3542,7 +3540,6 @@ dependencies = [
  "aes-gcm",
  "async-channel",
  "bytes",
- "chrono",
  "ciborium",
  "ctor",
  "dtor",
@@ -3569,10 +3566,10 @@ name = "satori-storage-cli"
 version = "0.3.1"
 dependencies = [
  "async-trait",
- "chrono",
  "clap",
  "crossterm",
  "git-version",
+ "jiff 1.1.1",
  "miette",
  "ratatui",
  "rayon",
@@ -3588,7 +3585,7 @@ name = "satori-testing-utils"
 version = "0.3.1"
 dependencies = [
  "axum",
- "chrono",
+ "jiff 1.1.1",
  "m3u8-rs",
  "nix 0.31.4",
  "rand 0.10.5",

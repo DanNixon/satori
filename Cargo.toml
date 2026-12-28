@@ -24,12 +24,12 @@ edition = "2024"
 async-trait = "0.1.89"
 axum = "0.8.8"
 bytes = { version = "1.11.1", features = ["serde"] }
-chrono = { version = "0.4.44", features = ["serde"] }
 clap = { version = "4.4.18", features = ["cargo", "derive", "env", "string"] }
 ctor = "1.0.8"
 dtor = "1.0.5"
 futures = "0.3.32"
 git-version = "0.3.9"
+jiff = { version = "1", default-features = false, features = ["std", "serde"] }
 m3u8-rs = "6.0.0"
 metrics = "0.24.3"
 metrics-exporter-prometheus = "0.18.1"

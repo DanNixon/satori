@@ -15,6 +15,7 @@ use crate::{
 };
 use axum::{Router, routing::post};
 use clap::Parser;
+use jiff::SignedDuration;
 use miette::{Context, IntoDiagnostic};
 use object_store::local::LocalFileSystem;
 use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
@@ -79,13 +80,10 @@ async fn main() -> miette::Result<()> {
     ));
 
     // Load existing or create new queue of failed archive tasks
-    let archive_retry_queue = ArchiveRetryQueue::new(
-        state_store,
-        chrono::Duration::from_std(config.archive_failed_task_ttl)
-            .into_diagnostic()
-            .wrap_err("Archive failed task duration out of range")?,
-    )
-    .await;
+    let archive_failed_task_ttl = SignedDuration::try_from(config.archive_failed_task_ttl)
+        .into_diagnostic()
+        .wrap_err("Archive failed task duration out of range")?;
+    let archive_retry_queue = ArchiveRetryQueue::new(state_store, archive_failed_task_ttl).await;
 
     // Channel for triggering event processing
     let (event_process_trigger_tx, event_process_trigger_rx) =

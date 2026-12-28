@@ -242,8 +242,7 @@ mod test {
     use super::*;
     use crate::{EncryptionKey, KeyOperations};
     use bytes::Bytes;
-    use chrono::Utc;
-    use satori_common::{CameraSegments, EventMetadata};
+    use satori_common::{CameraSegments, EventMetadata, OffsetTimestamp};
     use url::Url;
 
     async fn build_test_storage() -> Provider {
@@ -300,10 +299,10 @@ mod test {
             .put_event(&Event {
                 metadata: EventMetadata {
                     id: "test-1".into(),
-                    timestamp: Utc::now().into(),
+                    timestamp: OffsetTimestamp::now(),
                 },
-                start: Utc::now().into(),
-                end: Utc::now().into(),
+                start: OffsetTimestamp::now(),
+                end: OffsetTimestamp::now(),
                 reasons: Default::default(),
                 cameras: vec![
                     CameraSegments {
@@ -331,10 +330,10 @@ mod test {
             .put_event(&Event {
                 metadata: EventMetadata {
                     id: "test-2".into(),
-                    timestamp: Utc::now().into(),
+                    timestamp: OffsetTimestamp::now(),
                 },
-                start: Utc::now().into(),
-                end: Utc::now().into(),
+                start: OffsetTimestamp::now(),
+                end: OffsetTimestamp::now(),
                 reasons: Default::default(),
                 cameras: vec![CameraSegments {
                     name: "camera2".into(),
@@ -399,10 +398,10 @@ mod test {
             .put_event(&Event {
                 metadata: EventMetadata {
                     id: "test-1".into(),
-                    timestamp: Utc::now().into(),
+                    timestamp: OffsetTimestamp::now(),
                 },
-                start: Utc::now().into(),
-                end: Utc::now().into(),
+                start: OffsetTimestamp::now(),
+                end: OffsetTimestamp::now(),
                 reasons: Default::default(),
                 cameras: vec![CameraSegments {
                     name: "camera1".into(),
@@ -420,10 +419,10 @@ mod test {
             .put_event(&Event {
                 metadata: EventMetadata {
                     id: "test-2".into(),
-                    timestamp: Utc::now().into(),
+                    timestamp: OffsetTimestamp::now(),
                 },
-                start: Utc::now().into(),
-                end: Utc::now().into(),
+                start: OffsetTimestamp::now(),
+                end: OffsetTimestamp::now(),
                 reasons: Default::default(),
                 cameras: vec![CameraSegments {
                     name: "camera2".into(),

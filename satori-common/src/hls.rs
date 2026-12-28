@@ -1,7 +1,7 @@
-use chrono::{DateTime, FixedOffset};
+use crate::OffsetTimestamp;
+use jiff::SignedDuration;
 use m3u8_rs::MediaPlaylist;
 use miette::Context;
-use std::time::Duration;
 use tracing::{trace, warn};
 
 pub const SEGMENT_FILENAME_FORMAT: &str = "%Y-%m-%dT%H_%M_%S%z.ts";
@@ -35,8 +35,8 @@ pub fn parse_m3u8_media_playlist(data: &[u8]) -> miette::Result<MediaPlaylist> {
 /// If both start and end are None, the playlist is returned unchanged.
 pub fn filter_playlist_by_time(
     mut playlist: MediaPlaylist,
-    start: Option<DateTime<FixedOffset>>,
-    end: Option<DateTime<FixedOffset>>,
+    start: Option<OffsetTimestamp>,
+    end: Option<OffsetTimestamp>,
 ) -> miette::Result<MediaPlaylist> {
     // If no filters are provided, return the playlist as-is
     if start.is_none() && end.is_none() {
@@ -45,21 +45,19 @@ pub fn filter_playlist_by_time(
 
     playlist.segments.retain(|segment| {
         // Parse the segment timestamp from the filename
-        let segment_start =
-            match DateTime::<FixedOffset>::parse_from_str(&segment.uri, SEGMENT_FILENAME_FORMAT) {
-                Ok(dt) => dt,
-                Err(e) => {
-                    warn!(
-                        "Failed to parse datetime from segment filename: {0} ({e})",
-                        segment.uri
-                    );
-                    return false; // Skip segments we can't parse
-                }
-            };
+        let segment_start = match OffsetTimestamp::strptime(SEGMENT_FILENAME_FORMAT, &segment.uri) {
+            Ok(dt) => dt,
+            Err(e) => {
+                warn!(
+                    "Failed to parse datetime from segment filename: {0} ({e})",
+                    segment.uri
+                );
+                return false; // Skip segments we can't parse
+            }
+        };
 
-        let segment_duration = Duration::from_secs_f32(segment.duration);
         let segment_end =
-            segment_start + chrono::Duration::from_std(segment_duration).unwrap_or_default();
+            segment_start + SignedDuration::try_from_secs_f32(segment.duration).unwrap_or_default();
 
         // Check if segment overlaps with the requested time range
         let after_start = start.is_none_or(|s| segment_end >= s);
@@ -76,7 +74,6 @@ pub fn filter_playlist_by_time(
 #[cfg(test)]
 mod test {
     use super::*;
-    use chrono::NaiveDate;
     use m3u8_rs::MediaSegment;
 
     fn create_test_segment(timestamp: &str, duration: f32) -> MediaSegment {
@@ -100,12 +97,9 @@ mod test {
         }
     }
 
-    fn make_datetime(hour: u32, min: u32, sec: u32) -> DateTime<FixedOffset> {
-        NaiveDate::from_ymd_opt(2022, 12, 30)
-            .unwrap()
-            .and_hms_opt(hour, min, sec)
-            .unwrap()
-            .and_local_timezone(FixedOffset::east_opt(0).unwrap())
+    fn make_datetime(hour: u32, min: u32, sec: u32) -> OffsetTimestamp {
+        format!("2022-12-30T{hour:02}:{min:02}:{sec:02}Z")
+            .parse()
             .unwrap()
     }
 

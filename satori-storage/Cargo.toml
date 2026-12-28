@@ -8,7 +8,6 @@ edition.workspace = true
 aes-gcm = "0.11.0-rc.3"
 async-channel = "2.5.0"
 bytes.workspace = true
-chrono.workspace = true
 ciborium = "0.2.2"
 futures.workspace = true
 hybrid-array = { version = "0.4.6", features = ["serde"] }

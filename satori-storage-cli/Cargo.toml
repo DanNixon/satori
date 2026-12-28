@@ -6,10 +6,10 @@ edition.workspace = true
 
 [dependencies]
 async-trait.workspace = true
-chrono.workspace = true
 clap.workspace = true
 crossterm = "0.29.0"
 git-version.workspace = true
+jiff.workspace = true
 miette = { workspace = true, features = ["fancy"] }
 ratatui = { version = "0.30.0", features = ["all-widgets"]}
 rayon = "1.11.0"

@@ -5,7 +5,7 @@ use axum::{
     response::{Html, IntoResponse, Response},
     routing::get,
 };
-use chrono::{DateTime, Utc};
+use jiff::{SignedDuration, Timestamp};
 use m3u8_rs::{MediaPlaylist, MediaSegment};
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
@@ -14,7 +14,7 @@ use std::{
 use tokio::{net::TcpListener, task::JoinHandle};
 
 pub struct DummyStreamParams {
-    start_time: DateTime<Utc>,
+    start_time: Timestamp,
     segment_duration: Duration,
     segment_count: usize,
 }
@@ -22,14 +22,15 @@ pub struct DummyStreamParams {
 impl DummyStreamParams {
     pub fn new(start_time: &str, segment_duration: Duration, segment_count: usize) -> Self {
         Self {
-            start_time: DateTime::parse_from_rfc3339(start_time).unwrap().into(),
+            start_time: start_time.parse().unwrap(),
             segment_duration,
             segment_count,
         }
     }
 
     pub fn new_ending_now(segment_duration: Duration, segment_count: usize) -> Self {
-        let start_time = Utc::now() - (segment_duration * segment_count as u32);
+        let start_time = Timestamp::now()
+            - SignedDuration::try_from(segment_duration * segment_count as u32).unwrap();
 
         Self {
             start_time,
@@ -46,13 +47,16 @@ impl From<DummyStreamParams> for MediaPlaylist {
 
         let segments = (0..params.segment_count)
             .map(|i| {
-                let segment_timestamp =
-                    params.start_time + (params.segment_duration * i.try_into().unwrap());
+                let segment_timestamp = params.start_time
+                    + SignedDuration::try_from(params.segment_duration * i.try_into().unwrap())
+                        .unwrap();
 
-                let filename = segment_timestamp.format(satori_common::SEGMENT_FILENAME_FORMAT);
+                let filename = segment_timestamp
+                    .strftime(satori_common::SEGMENT_FILENAME_FORMAT)
+                    .to_string();
 
                 MediaSegment {
-                    uri: filename.to_string(),
+                    uri: filename,
                     duration: segment_duration as f32,
                     ..Default::default()
                 }
