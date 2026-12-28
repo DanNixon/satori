@@ -61,8 +61,7 @@ impl TriggersConfig {
 #[cfg(test)]
 mod test {
     use super::*;
-    use chrono::{TimeZone, Utc};
-    use satori_common::EventMetadata;
+    use satori_common::{EventMetadata, OffsetTimestamp};
 
     #[test]
     fn test_trigger_config_only_fallback() {
@@ -76,7 +75,7 @@ mod test {
             },
         };
 
-        let time = Utc.with_ymd_and_hms(2022, 11, 20, 5, 30, 0).unwrap().into();
+        let time: OffsetTimestamp = "2022-11-20T05:30:00Z".parse().unwrap();
 
         let cmd = TriggerCommand {
             id: "thing".into(),
@@ -133,7 +132,7 @@ mod test {
             },
         };
 
-        let time = Utc.with_ymd_and_hms(2022, 11, 20, 5, 30, 0).unwrap().into();
+        let time: OffsetTimestamp = "2022-11-20T05:30:00Z".parse().unwrap();
 
         let cmd = TriggerCommand {
             id: "thing".into(),
@@ -190,7 +189,7 @@ mod test {
             },
         };
 
-        let time = Utc.with_ymd_and_hms(2022, 11, 20, 5, 30, 0).unwrap().into();
+        let time: OffsetTimestamp = "2022-11-20T05:30:00Z".parse().unwrap();
 
         let cmd = TriggerCommand {
             id: "thing 1".into(),

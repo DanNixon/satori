@@ -13,9 +13,9 @@ use axum::{
     routing::get,
 };
 use bytes::{BufMut, Bytes};
-use chrono::DateTime;
 use clap::Parser;
 use miette::{Context, IntoDiagnostic};
+use satori_common::OffsetTimestamp;
 use serde::Deserialize;
 use std::{
     fs,
@@ -229,7 +229,8 @@ async fn hls_handler(
         // Parse 'since' if provided
         let start = if let Some(since) = &params.since {
             Some(
-                DateTime::parse_from_rfc3339(since)
+                since
+                    .parse::<OffsetTimestamp>()
                     .into_diagnostic()
                     .wrap_err(format!("Failed to parse 'since' timestamp: {since}"))?,
             )
@@ -240,7 +241,8 @@ async fn hls_handler(
         // Parse 'until' if provided
         let end = if let Some(until) = &params.until {
             Some(
-                DateTime::parse_from_rfc3339(until)
+                until
+                    .parse::<OffsetTimestamp>()
                     .into_diagnostic()
                     .wrap_err(format!("Failed to parse 'until' timestamp: {until}"))?,
             )

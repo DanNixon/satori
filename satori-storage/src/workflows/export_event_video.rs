@@ -8,7 +8,7 @@ pub fn generate_video_filename(
     event: &Event,
     camera_name: Option<String>,
 ) -> StorageResult<PathBuf> {
-    let timestamp = event.metadata.timestamp.to_rfc3339();
+    let timestamp = event.metadata.timestamp.to_string();
     let camera = get_camera_from_event_by_name(event, camera_name)?;
     Ok(PathBuf::from(format!("{timestamp}_{0}.mp4", camera.name)))
 }
@@ -64,8 +64,7 @@ mod test {
     use super::*;
     use crate::{EncryptionKey, KeyOperations};
     use bytes::Bytes;
-    use chrono::Utc;
-    use satori_common::{Event, EventMetadata};
+    use satori_common::{Event, EventMetadata, OffsetTimestamp};
     use std::path::PathBuf;
     use url::Url;
 
@@ -74,15 +73,10 @@ mod test {
         let event = Event {
             metadata: EventMetadata {
                 id: "test".into(),
-                timestamp: chrono::NaiveDate::from_ymd_opt(2022, 12, 30)
-                    .unwrap()
-                    .and_hms_opt(18, 8, 0)
-                    .unwrap()
-                    .and_local_timezone(chrono::FixedOffset::east_opt(0).unwrap())
-                    .unwrap(),
+                timestamp: "2022-12-30T18:08:00Z".parse().unwrap(),
             },
-            start: Utc::now().into(),
-            end: Utc::now().into(),
+            start: OffsetTimestamp::now(),
+            end: OffsetTimestamp::now(),
             reasons: Default::default(),
             cameras: vec![CameraSegments {
                 name: "camera1".into(),
@@ -101,15 +95,10 @@ mod test {
         let event = Event {
             metadata: EventMetadata {
                 id: "test".into(),
-                timestamp: chrono::NaiveDate::from_ymd_opt(2022, 12, 30)
-                    .unwrap()
-                    .and_hms_opt(18, 8, 0)
-                    .unwrap()
-                    .and_local_timezone(chrono::FixedOffset::east_opt(0).unwrap())
-                    .unwrap(),
+                timestamp: "2022-12-30T18:08:00Z".parse().unwrap(),
             },
-            start: Utc::now().into(),
-            end: Utc::now().into(),
+            start: OffsetTimestamp::now(),
+            end: OffsetTimestamp::now(),
             reasons: Default::default(),
             cameras: vec![
                 CameraSegments {
@@ -150,10 +139,10 @@ mod test {
         let event = Event {
             metadata: EventMetadata {
                 id: "test".into(),
-                timestamp: Utc::now().into(),
+                timestamp: OffsetTimestamp::now(),
             },
-            start: Utc::now().into(),
-            end: Utc::now().into(),
+            start: OffsetTimestamp::now(),
+            end: OffsetTimestamp::now(),
             reasons: Default::default(),
             cameras: vec![CameraSegments {
                 name: "camera1".into(),

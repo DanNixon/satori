@@ -1,4 +1,4 @@
-use chrono::{DateTime, FixedOffset};
+use crate::OffsetTimestamp;
 use serde::{Deserialize, Serialize};
 use serde_with::{DurationSeconds, serde_as};
 use std::time::Duration;
@@ -10,7 +10,7 @@ pub struct TriggerCommand {
     pub id: String,
 
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub timestamp: Option<DateTime<FixedOffset>>,
+    pub timestamp: Option<OffsetTimestamp>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cameras: Option<Vec<String>>,

@@ -1,6 +1,6 @@
 use super::tasks::ArchiveTask;
 use crate::{archive::tasks::ArchiveOperation, o11y::ArchiveTaskResult};
-use chrono::{Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 use miette::{Context, IntoDiagnostic};
 use object_store::{ObjectStore, ObjectStoreExt, path::Path};
 use std::sync::Arc;
@@ -12,14 +12,14 @@ pub(crate) struct ArchiveRetryQueue {
     /// The state store
     store: Arc<dyn ObjectStore>,
     /// Amount of time to keep failed tasks in the queue
-    task_ttl: Duration,
+    task_ttl: SignedDuration,
 
     /// Queue of failed tasks to retry
     queue: Queue,
 }
 
 impl ArchiveRetryQueue {
-    pub(crate) async fn new(store: Arc<dyn ObjectStore>, task_ttl: Duration) -> Self {
+    pub(crate) async fn new(store: Arc<dyn ObjectStore>, task_ttl: SignedDuration) -> Self {
         let queue = match load_queue_from_store(store.clone()).await {
             Ok(q) => q,
             Err(e) => {
@@ -137,8 +137,8 @@ async fn save_queue_to_store(store: Arc<dyn ObjectStore>, queue: &Queue) -> miet
 }
 
 #[tracing::instrument(skip(queue))]
-fn prune_old_tasks(queue: &mut Queue, age: Duration) {
-    let deadline = Utc::now() - age;
+fn prune_old_tasks(queue: &mut Queue, age: SignedDuration) {
+    let deadline = Timestamp::now() - age;
 
     queue.retain(|task| {
         let keep = task.birth >= deadline;
@@ -160,16 +160,15 @@ fn prune_old_tasks(queue: &mut Queue, age: Duration) {
 mod tests {
     use super::*;
     use crate::archive::tasks::ArchiveOperation;
-    use chrono::{Duration, Utc};
     use object_store::memory::InMemory;
-    use satori_common::{Event, EventMetadata, EventReason};
+    use satori_common::{Event, EventMetadata, EventReason, OffsetTimestamp};
     use std::sync::Arc;
     use url::Url;
 
     #[tokio::test]
     async fn new_empty_queue() {
         let store = Arc::new(InMemory::new());
-        let task_ttl = Duration::hours(1);
+        let task_ttl = SignedDuration::from_secs(3600);
         let queue = ArchiveRetryQueue::new(store, task_ttl).await;
         assert!(queue.queue.is_empty());
     }
@@ -177,11 +176,11 @@ mod tests {
     #[tokio::test]
     async fn push_task() {
         let store = Arc::new(InMemory::new());
-        let task_ttl = Duration::hours(1);
+        let task_ttl = SignedDuration::from_secs(3600);
         let mut queue = ArchiveRetryQueue::new(store, task_ttl).await;
 
         let task = ArchiveTask {
-            birth: Utc::now(),
+            birth: Timestamp::now(),
             api_url: Url::parse("http://localhost").unwrap(),
             op: ArchiveOperation::Segment {
                 camera_name: "noop".to_owned(),
@@ -197,7 +196,7 @@ mod tests {
         let store = Arc::new(InMemory::new());
 
         let task = ArchiveTask {
-            birth: Utc::now(),
+            birth: Timestamp::now(),
             api_url: Url::parse("http://localhost").unwrap(),
             op: ArchiveOperation::Segment {
                 camera_name: "noop".to_owned(),
@@ -219,7 +218,7 @@ mod tests {
     #[test]
     fn prune() {
         let task1 = ArchiveTask {
-            birth: Utc::now() - Duration::hours(2),
+            birth: Timestamp::now() - SignedDuration::from_hours(2),
             api_url: Url::parse("http://localhost").unwrap(),
             op: ArchiveOperation::Segment {
                 camera_name: "noop".to_owned(),
@@ -227,7 +226,7 @@ mod tests {
             },
         };
         let task2 = ArchiveTask {
-            birth: Utc::now() - Duration::minutes(30),
+            birth: Timestamp::now() - SignedDuration::from_mins(30),
             api_url: Url::parse("http://localhost").unwrap(),
             op: ArchiveOperation::Segment {
                 camera_name: "noop".to_owned(),
@@ -237,7 +236,7 @@ mod tests {
 
         let mut queue = vec![task1, task2.clone()];
 
-        let age = Duration::hours(1);
+        let age = SignedDuration::from_secs(3600);
         prune_old_tasks(&mut queue, age);
         assert_eq!(queue.len(), 1);
         assert_eq!(queue[0], task2);
@@ -246,11 +245,11 @@ mod tests {
     #[tokio::test]
     async fn process_queue() {
         let store = Arc::new(InMemory::new());
-        let task_ttl = Duration::hours(1);
+        let task_ttl = SignedDuration::from_secs(3600);
 
         let mut queue = ArchiveRetryQueue::new(store, task_ttl).await;
         let task = ArchiveTask {
-            birth: Utc::now(),
+            birth: Timestamp::now(),
             api_url: Url::parse("http://localhost").unwrap(),
             op: ArchiveOperation::Segment {
                 camera_name: "noop".to_owned(),
@@ -270,14 +269,14 @@ mod tests {
     #[tokio::test]
     async fn newer_event_removes_older_instances() {
         let store = Arc::new(InMemory::new());
-        let task_ttl = Duration::hours(1);
+        let task_ttl = SignedDuration::from_secs(3600);
 
         let mut queue = ArchiveRetryQueue::new(store, task_ttl).await;
 
-        let ts = (Utc::now() - Duration::seconds(10)).into();
+        let ts = OffsetTimestamp::now() - SignedDuration::from_secs(10);
 
         let task1 = ArchiveTask {
-            birth: Utc::now() - Duration::seconds(5),
+            birth: Timestamp::now() - SignedDuration::from_secs(5),
             api_url: "http://localhost".parse().unwrap(),
             op: ArchiveOperation::Event(Event {
                 metadata: EventMetadata {
@@ -285,17 +284,17 @@ mod tests {
                     timestamp: ts,
                 },
                 reasons: vec![EventReason {
-                    timestamp: Utc::now().into(),
+                    timestamp: OffsetTimestamp::now(),
                     reason: "aaa".to_owned(),
                 }],
-                start: Utc::now().into(),
-                end: Utc::now().into(),
+                start: OffsetTimestamp::now(),
+                end: OffsetTimestamp::now(),
                 cameras: Default::default(),
             }),
         };
 
         let other_task = ArchiveTask {
-            birth: Utc::now() - Duration::seconds(5),
+            birth: Timestamp::now() - SignedDuration::from_secs(5),
             api_url: "http://localhost".parse().unwrap(),
             op: ArchiveOperation::Event(Event {
                 metadata: EventMetadata {
@@ -303,14 +302,14 @@ mod tests {
                     timestamp: ts,
                 },
                 reasons: Default::default(),
-                start: Utc::now().into(),
-                end: Utc::now().into(),
+                start: OffsetTimestamp::now(),
+                end: OffsetTimestamp::now(),
                 cameras: Default::default(),
             }),
         };
 
         let task2 = ArchiveTask {
-            birth: Utc::now(),
+            birth: Timestamp::now(),
             api_url: "http://localhost".parse().unwrap(),
             op: ArchiveOperation::Event(Event {
                 metadata: EventMetadata {
@@ -318,11 +317,11 @@ mod tests {
                     timestamp: ts,
                 },
                 reasons: vec![EventReason {
-                    timestamp: Utc::now().into(),
+                    timestamp: OffsetTimestamp::now(),
                     reason: "bbb".to_owned(),
                 }],
-                start: Utc::now().into(),
-                end: Utc::now().into(),
+                start: OffsetTimestamp::now(),
+                end: OffsetTimestamp::now(),
                 cameras: Default::default(),
             }),
         };
@@ -339,14 +338,14 @@ mod tests {
     #[tokio::test]
     async fn newer_event_removes_older_instances_out_of_order() {
         let store = Arc::new(InMemory::new());
-        let task_ttl = Duration::hours(1);
+        let task_ttl = SignedDuration::from_secs(3600);
 
         let mut queue = ArchiveRetryQueue::new(store, task_ttl).await;
 
-        let ts = (Utc::now() - Duration::seconds(10)).into();
+        let ts = OffsetTimestamp::now() - SignedDuration::from_secs(10);
 
         let task1 = ArchiveTask {
-            birth: Utc::now() - Duration::seconds(5),
+            birth: Timestamp::now() - SignedDuration::from_secs(5),
             api_url: "http://localhost".parse().unwrap(),
             op: ArchiveOperation::Event(Event {
                 metadata: EventMetadata {
@@ -354,17 +353,17 @@ mod tests {
                     timestamp: ts,
                 },
                 reasons: vec![EventReason {
-                    timestamp: Utc::now().into(),
+                    timestamp: OffsetTimestamp::now(),
                     reason: "aaa".to_owned(),
                 }],
-                start: Utc::now().into(),
-                end: Utc::now().into(),
+                start: OffsetTimestamp::now(),
+                end: OffsetTimestamp::now(),
                 cameras: Default::default(),
             }),
         };
 
         let other_task = ArchiveTask {
-            birth: Utc::now() - Duration::seconds(5),
+            birth: Timestamp::now() - SignedDuration::from_secs(5),
             api_url: "http://localhost".parse().unwrap(),
             op: ArchiveOperation::Event(Event {
                 metadata: EventMetadata {
@@ -372,14 +371,14 @@ mod tests {
                     timestamp: ts,
                 },
                 reasons: Default::default(),
-                start: Utc::now().into(),
-                end: Utc::now().into(),
+                start: OffsetTimestamp::now(),
+                end: OffsetTimestamp::now(),
                 cameras: Default::default(),
             }),
         };
 
         let task2 = ArchiveTask {
-            birth: Utc::now(),
+            birth: Timestamp::now(),
             api_url: "http://localhost".parse().unwrap(),
             op: ArchiveOperation::Event(Event {
                 metadata: EventMetadata {
@@ -387,11 +386,11 @@ mod tests {
                     timestamp: ts,
                 },
                 reasons: vec![EventReason {
-                    timestamp: Utc::now().into(),
+                    timestamp: OffsetTimestamp::now(),
                     reason: "bbb".to_owned(),
                 }],
-                start: Utc::now().into(),
-                end: Utc::now().into(),
+                start: OffsetTimestamp::now(),
+                end: OffsetTimestamp::now(),
                 cameras: Default::default(),
             }),
         };

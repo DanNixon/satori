@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use miette::{Context, IntoDiagnostic};
 use satori_common::{ArchiveSegmentCommand, Event};
 use serde::{Deserialize, Serialize};
@@ -6,14 +6,14 @@ use url::Url;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ArchiveTask {
-    pub(crate) birth: DateTime<Utc>,
+    pub(crate) birth: Timestamp,
     pub(crate) api_url: Url,
     pub(super) op: ArchiveOperation,
 }
 
 impl ArchiveTask {
     fn new(api_urls: &[Url], op: ArchiveOperation) -> Vec<Self> {
-        let birth = Utc::now();
+        let birth = Timestamp::now();
 
         api_urls
             .iter()

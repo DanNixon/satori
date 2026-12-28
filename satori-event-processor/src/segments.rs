@@ -1,5 +1,5 @@
-use chrono::{DateTime, FixedOffset};
-use std::time::Duration;
+use jiff::SignedDuration;
+use satori_common::OffsetTimestamp;
 
 pub(crate) struct Playlist {
     pub(crate) segments: Vec<SegmentFile>,
@@ -8,8 +8,8 @@ pub(crate) struct Playlist {
 impl Playlist {
     pub(crate) fn between(
         &self,
-        start: DateTime<FixedOffset>,
-        end: DateTime<FixedOffset>,
+        start: OffsetTimestamp,
+        end: OffsetTimestamp,
     ) -> Vec<&SegmentFile> {
         self.segments
             .iter()
@@ -30,26 +30,22 @@ impl From<m3u8_rs::MediaPlaylist> for Playlist {
 pub(crate) struct SegmentFile {
     pub(crate) filename: String,
 
-    start: DateTime<FixedOffset>,
-    end: DateTime<FixedOffset>,
+    start: OffsetTimestamp,
+    end: OffsetTimestamp,
 }
 
 impl SegmentFile {
-    pub(crate) fn between(&self, start: DateTime<FixedOffset>, end: DateTime<FixedOffset>) -> bool {
+    pub(crate) fn between(&self, start: OffsetTimestamp, end: OffsetTimestamp) -> bool {
         !((start < self.start && end < self.start) || self.end < start && self.end < end)
     }
 }
 
 impl From<m3u8_rs::MediaSegment> for SegmentFile {
     fn from(segment: m3u8_rs::MediaSegment) -> Self {
-        let start = DateTime::<FixedOffset>::parse_from_str(
-            &segment.uri,
-            satori_common::SEGMENT_FILENAME_FORMAT,
-        )
-        .unwrap();
+        let start = OffsetTimestamp::strptime(satori_common::SEGMENT_FILENAME_FORMAT, &segment.uri)
+            .unwrap();
 
-        let end =
-            start + chrono::Duration::from_std(Duration::from_secs_f32(segment.duration)).unwrap();
+        let end = start + SignedDuration::try_from_secs_f32(segment.duration).unwrap();
 
         Self {
             filename: segment.uri,
@@ -66,102 +62,44 @@ mod test {
     fn get_test_file() -> SegmentFile {
         SegmentFile {
             filename: Default::default(),
-            start: chrono::NaiveDate::from_ymd_opt(2022, 12, 30)
-                .unwrap()
-                .and_hms_opt(18, 10, 0)
-                .unwrap()
-                .and_local_timezone(chrono::FixedOffset::east_opt(0).unwrap())
-                .unwrap(),
-            end: chrono::NaiveDate::from_ymd_opt(2022, 12, 30)
-                .unwrap()
-                .and_hms_opt(18, 11, 0)
-                .unwrap()
-                .and_local_timezone(chrono::FixedOffset::east_opt(0).unwrap())
-                .unwrap(),
+            start: "2022-12-30T18:10:00Z".parse().unwrap(),
+            end: "2022-12-30T18:11:00Z".parse().unwrap(),
         }
     }
 
     #[test]
     fn test_segment_file_between_1() {
         let file = get_test_file();
-        assert!(
-            file.between(
-                chrono::NaiveDate::from_ymd_opt(2022, 12, 30)
-                    .unwrap()
-                    .and_hms_opt(18, 9, 30)
-                    .unwrap()
-                    .and_local_timezone(chrono::FixedOffset::east_opt(0).unwrap())
-                    .unwrap(),
-                chrono::NaiveDate::from_ymd_opt(2022, 12, 30)
-                    .unwrap()
-                    .and_hms_opt(18, 10, 30)
-                    .unwrap()
-                    .and_local_timezone(chrono::FixedOffset::east_opt(0).unwrap())
-                    .unwrap(),
-            )
-        );
+        assert!(file.between(
+            "2022-12-30T18:09:30Z".parse().unwrap(),
+            "2022-12-30T18:10:30Z".parse().unwrap(),
+        ));
     }
 
     #[test]
     fn test_segment_file_between_2() {
         let file = get_test_file();
-        assert!(
-            file.between(
-                chrono::NaiveDate::from_ymd_opt(2022, 12, 30)
-                    .unwrap()
-                    .and_hms_opt(18, 10, 30)
-                    .unwrap()
-                    .and_local_timezone(chrono::FixedOffset::east_opt(0).unwrap())
-                    .unwrap(),
-                chrono::NaiveDate::from_ymd_opt(2022, 12, 30)
-                    .unwrap()
-                    .and_hms_opt(18, 11, 30)
-                    .unwrap()
-                    .and_local_timezone(chrono::FixedOffset::east_opt(0).unwrap())
-                    .unwrap(),
-            )
-        );
+        assert!(file.between(
+            "2022-12-30T18:10:30Z".parse().unwrap(),
+            "2022-12-30T18:11:30Z".parse().unwrap(),
+        ));
     }
 
     #[test]
     fn test_segment_file_between_not_1() {
         let file = get_test_file();
-        assert!(
-            !file.between(
-                chrono::NaiveDate::from_ymd_opt(2022, 12, 30)
-                    .unwrap()
-                    .and_hms_opt(18, 12, 0)
-                    .unwrap()
-                    .and_local_timezone(chrono::FixedOffset::east_opt(0).unwrap())
-                    .unwrap(),
-                chrono::NaiveDate::from_ymd_opt(2022, 12, 30)
-                    .unwrap()
-                    .and_hms_opt(18, 13, 0)
-                    .unwrap()
-                    .and_local_timezone(chrono::FixedOffset::east_opt(0).unwrap())
-                    .unwrap(),
-            )
-        );
+        assert!(!file.between(
+            "2022-12-30T18:12:00Z".parse().unwrap(),
+            "2022-12-30T18:13:00Z".parse().unwrap(),
+        ));
     }
 
     #[test]
     fn test_segment_file_between_not_2() {
         let file = get_test_file();
-        assert!(
-            !file.between(
-                chrono::NaiveDate::from_ymd_opt(2022, 12, 30)
-                    .unwrap()
-                    .and_hms_opt(18, 8, 0)
-                    .unwrap()
-                    .and_local_timezone(chrono::FixedOffset::east_opt(0).unwrap())
-                    .unwrap(),
-                chrono::NaiveDate::from_ymd_opt(2022, 12, 30)
-                    .unwrap()
-                    .and_hms_opt(18, 9, 0)
-                    .unwrap()
-                    .and_local_timezone(chrono::FixedOffset::east_opt(0).unwrap())
-                    .unwrap(),
-            )
-        );
+        assert!(!file.between(
+            "2022-12-30T18:08:00Z".parse().unwrap(),
+            "2022-12-30T18:09:00Z".parse().unwrap(),
+        ));
     }
 }

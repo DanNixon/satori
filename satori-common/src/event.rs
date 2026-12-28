@@ -1,4 +1,5 @@
-use chrono::{DateTime, FixedOffset, SecondsFormat, Utc};
+use crate::OffsetTimestamp;
+use jiff::SignedDuration;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tracing::error;
@@ -9,15 +10,15 @@ pub struct Event {
 
     pub reasons: Vec<EventReason>,
 
-    pub start: DateTime<FixedOffset>,
-    pub end: DateTime<FixedOffset>,
+    pub start: OffsetTimestamp,
+    pub end: OffsetTimestamp,
 
     pub cameras: Vec<CameraSegments>,
 }
 
 impl Event {
     pub fn should_expire(&self, ttl: Duration) -> bool {
-        self.end + chrono::Duration::from_std(ttl).unwrap() < Utc::now()
+        self.end + SignedDuration::try_from(ttl).unwrap() < OffsetTimestamp::now()
     }
 }
 
@@ -50,16 +51,13 @@ pub struct EventMetadata {
     pub id: String,
 
     /// Time that the trigger was triggered.
-    pub timestamp: DateTime<FixedOffset>,
+    pub timestamp: OffsetTimestamp,
 }
 
 impl EventMetadata {
     pub fn filename(&self) -> String {
-        format!(
-            "{}_{}.json",
-            self.timestamp.to_rfc3339_opts(SecondsFormat::Secs, false),
-            self.id,
-        )
+        let timestamp = format!("{:.0}", self.timestamp);
+        format!("{}_{}.json", timestamp, self.id)
     }
 
     #[allow(clippy::result_unit_err)]
@@ -76,7 +74,7 @@ impl EventMetadata {
         let id = captures.get(2).unwrap().as_str().into();
 
         let timestamp = captures.get(1).unwrap().as_str();
-        let timestamp = DateTime::parse_from_rfc3339(timestamp).map_err(|err| {
+        let timestamp = timestamp.parse::<OffsetTimestamp>().map_err(|err| {
             error!("Failed to parse timestamp, reason: {}", err);
         })?;
 
@@ -88,7 +86,7 @@ impl EventMetadata {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct EventReason {
     /// Timestamp when this reason occurred
-    pub timestamp: DateTime<FixedOffset>,
+    pub timestamp: OffsetTimestamp,
 
     /// String description of the reason
     pub reason: String,
@@ -113,7 +111,7 @@ mod test {
         let t = crate::Trigger {
             metadata: EventMetadata {
                 id: "trig1".into(),
-                timestamp: (Utc::now() - chrono::Duration::try_minutes(13).unwrap()).into(),
+                timestamp: OffsetTimestamp::now() - SignedDuration::from_mins(13),
             },
             reason: "Something happened".into(),
             cameras: vec!["camera-1".into()],
@@ -137,7 +135,7 @@ mod test {
         let t = crate::Trigger {
             metadata: EventMetadata {
                 id: "trig1".into(),
-                timestamp: (Utc::now() - chrono::Duration::try_minutes(13).unwrap()).into(),
+                timestamp: OffsetTimestamp::now() - SignedDuration::from_mins(13),
             },
             reason: "Something happened".into(),
             cameras: vec!["camera-1".into()],
@@ -154,7 +152,7 @@ mod test {
         let t = crate::Trigger {
             metadata: EventMetadata {
                 id: "trig1".into(),
-                timestamp: Utc::now().into(),
+                timestamp: OffsetTimestamp::now(),
             },
             reason: "Something happened".into(),
             cameras: vec!["camera-1".into()],

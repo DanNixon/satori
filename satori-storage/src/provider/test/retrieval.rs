@@ -1,16 +1,15 @@
 use crate::Provider;
 use bytes::Bytes;
-use chrono::Utc;
-use satori_common::{Event, EventMetadata};
+use satori_common::{Event, EventMetadata, OffsetTimestamp};
 
 pub(crate) async fn test_event_getters(provider: Provider) {
     let event1 = Event {
         metadata: EventMetadata {
             id: "test-1".into(),
-            timestamp: Utc::now().into(),
+            timestamp: OffsetTimestamp::now(),
         },
-        start: Utc::now().into(),
-        end: Utc::now().into(),
+        start: OffsetTimestamp::now(),
+        end: OffsetTimestamp::now(),
         reasons: Default::default(),
         cameras: Default::default(),
     };
@@ -18,10 +17,10 @@ pub(crate) async fn test_event_getters(provider: Provider) {
     let event2 = Event {
         metadata: EventMetadata {
             id: "test-2".into(),
-            timestamp: Utc::now().into(),
+            timestamp: OffsetTimestamp::now(),
         },
-        start: Utc::now().into(),
-        end: Utc::now().into(),
+        start: OffsetTimestamp::now(),
+        end: OffsetTimestamp::now(),
         reasons: Default::default(),
         cameras: Default::default(),
     };

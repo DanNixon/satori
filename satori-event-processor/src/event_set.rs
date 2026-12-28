@@ -234,9 +234,9 @@ fn update_event(event: &mut Event, other: &Trigger) {
 #[cfg(test)]
 mod test {
     use super::*;
-    use chrono::Utc;
+    use jiff::SignedDuration;
     use object_store::memory::InMemory;
-    use satori_common::EventMetadata;
+    use satori_common::{EventMetadata, OffsetTimestamp};
 
     #[tokio::test]
     async fn test_load_bad_file_gives_empty_event_set() {
@@ -257,7 +257,7 @@ mod test {
         es.trigger(&Trigger {
             metadata: EventMetadata {
                 id: "trigger1".into(),
-                timestamp: Utc::now().into(),
+                timestamp: OffsetTimestamp::now(),
             },
             reason: "".into(),
             cameras: Vec::default(),
@@ -283,7 +283,7 @@ mod test {
         es.trigger(&Trigger {
             metadata: EventMetadata {
                 id: "trigger1".into(),
-                timestamp: Utc::now().into(),
+                timestamp: OffsetTimestamp::now(),
             },
             reason: "".into(),
             cameras: Vec::default(),
@@ -322,7 +322,7 @@ mod test {
         es.trigger(&Trigger {
             metadata: EventMetadata {
                 id: "trigger1".into(),
-                timestamp: Utc::now().into(),
+                timestamp: OffsetTimestamp::now(),
             },
             reason: "".into(),
             cameras: Vec::default(),
@@ -350,7 +350,7 @@ mod test {
         es.trigger(&Trigger {
             metadata: EventMetadata {
                 id: "trigger1".into(),
-                timestamp: Utc::now().into(),
+                timestamp: OffsetTimestamp::now(),
             },
             reason: "".into(),
             cameras: Vec::default(),
@@ -387,7 +387,7 @@ mod test {
         es.trigger(&Trigger {
             metadata: EventMetadata {
                 id: "trigger1".into(),
-                timestamp: Utc::now().into(),
+                timestamp: OffsetTimestamp::now(),
             },
             reason: "".into(),
             cameras: Vec::default(),
@@ -405,7 +405,7 @@ mod test {
         es.trigger(&Trigger {
             metadata: EventMetadata {
                 id: "trigger2".into(),
-                timestamp: Utc::now().into(),
+                timestamp: OffsetTimestamp::now(),
             },
             reason: "".into(),
             cameras: Vec::default(),
@@ -432,7 +432,7 @@ mod test {
         es.trigger(&Trigger {
             metadata: EventMetadata {
                 id: "trigger1".into(),
-                timestamp: Utc::now().into(),
+                timestamp: OffsetTimestamp::now(),
             },
             reason: "".into(),
             cameras: Vec::default(),
@@ -466,7 +466,7 @@ mod test {
         let trigger = Trigger {
             metadata: EventMetadata {
                 id: "event1".into(),
-                timestamp: Utc::now().into(),
+                timestamp: OffsetTimestamp::now(),
             },
             reason: "Something happened".into(),
             pre: Duration::from_secs(30),
@@ -498,7 +498,7 @@ mod test {
         let mut trigger = Trigger {
             metadata: EventMetadata {
                 id: "event1".into(),
-                timestamp: Utc::now().into(),
+                timestamp: OffsetTimestamp::now(),
             },
             reason: "Something happened".into(),
             pre: Duration::from_secs(30),
@@ -510,7 +510,7 @@ mod test {
         let mut expected = event.clone();
 
         trigger.pre = Duration::from_secs(60);
-        expected.start = event.metadata.timestamp - chrono::Duration::try_seconds(60).unwrap();
+        expected.start = event.metadata.timestamp - SignedDuration::from_secs(60);
 
         expected.reasons = vec![
             EventReason {
@@ -533,7 +533,7 @@ mod test {
         let mut trigger = Trigger {
             metadata: EventMetadata {
                 id: "event1".into(),
-                timestamp: Utc::now().into(),
+                timestamp: OffsetTimestamp::now(),
             },
             reason: "Something happened".into(),
             pre: Duration::from_secs(30),
@@ -545,7 +545,7 @@ mod test {
         let mut expected = event.clone();
 
         trigger.post = Duration::from_secs(120);
-        expected.end = event.metadata.timestamp + chrono::Duration::try_seconds(120).unwrap();
+        expected.end = event.metadata.timestamp + SignedDuration::from_secs(120);
 
         expected.reasons = vec![
             EventReason {
@@ -568,7 +568,7 @@ mod test {
         let mut trigger = Trigger {
             metadata: EventMetadata {
                 id: "event1".into(),
-                timestamp: Utc::now().into(),
+                timestamp: OffsetTimestamp::now(),
             },
             reason: "Something happened".into(),
             pre: Duration::from_secs(30),
@@ -581,9 +581,9 @@ mod test {
 
         let reason_1_timestamp = trigger.metadata.timestamp;
 
-        trigger.metadata.timestamp += chrono::Duration::try_seconds(1).unwrap();
+        trigger.metadata.timestamp += SignedDuration::from_secs(1);
         trigger.reason = "Something else happened".into();
-        expected.end += chrono::Duration::try_seconds(1).unwrap();
+        expected.end += SignedDuration::from_secs(1);
 
         let reason_2_timestamp = trigger.metadata.timestamp;
 
@@ -608,7 +608,7 @@ mod test {
         let mut trigger = Trigger {
             metadata: EventMetadata {
                 id: "event1".into(),
-                timestamp: Utc::now().into(),
+                timestamp: OffsetTimestamp::now(),
             },
             reason: "Something happened".into(),
             pre: Duration::from_secs(30),
@@ -637,7 +637,7 @@ mod test {
         let mut trigger = Trigger {
             metadata: EventMetadata {
                 id: "event1".into(),
-                timestamp: Utc::now().into(),
+                timestamp: OffsetTimestamp::now(),
             },
             reason: "Something happened".into(),
             pre: Duration::from_secs(30),

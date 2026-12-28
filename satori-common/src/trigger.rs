@@ -1,5 +1,5 @@
-use crate::{EventMetadata, TriggerCommand};
-use chrono::{DateTime, FixedOffset, Utc};
+use crate::{EventMetadata, OffsetTimestamp, TriggerCommand};
+use jiff::SignedDuration;
 use serde::{Deserialize, Serialize};
 use serde_with::{DurationSeconds, serde_as};
 use std::time::Duration;
@@ -29,7 +29,7 @@ impl Trigger {
         Self {
             metadata: EventMetadata {
                 id: cmd.id.clone(),
-                timestamp: cmd.timestamp.unwrap_or_else(|| Utc::now().into()),
+                timestamp: cmd.timestamp.unwrap_or_else(OffsetTimestamp::now),
             },
             reason: cmd.reason.clone().unwrap_or_else(|| default.reason.clone()),
             cameras: cmd
@@ -41,12 +41,12 @@ impl Trigger {
         }
     }
 
-    pub fn start_time(&self) -> DateTime<FixedOffset> {
-        self.metadata.timestamp - chrono::Duration::from_std(self.pre).unwrap()
+    pub fn start_time(&self) -> OffsetTimestamp {
+        self.metadata.timestamp - SignedDuration::try_from(self.pre).unwrap()
     }
 
-    pub fn end_time(&self) -> DateTime<FixedOffset> {
-        self.metadata.timestamp + chrono::Duration::from_std(self.post).unwrap()
+    pub fn end_time(&self) -> OffsetTimestamp {
+        self.metadata.timestamp + SignedDuration::try_from(self.post).unwrap()
     }
 }
 
@@ -67,15 +67,11 @@ pub struct TriggerTemplate {
 #[cfg(test)]
 mod test {
     use super::*;
-    use chrono::TimeZone;
 
     #[test]
     fn test_get_filename() {
         let metadata = EventMetadata {
-            timestamp: Utc
-                .with_ymd_and_hms(2022, 11, 20, 5, 28, 30)
-                .unwrap()
-                .into(),
+            timestamp: "2022-11-20T05:28:30Z".parse().unwrap(),
             id: "thing1".into(),
         };
 
@@ -88,10 +84,7 @@ mod test {
         let filename = "2022-11-20T05:28:30+00:00_thing1.json";
 
         let expected = EventMetadata {
-            timestamp: Utc
-                .with_ymd_and_hms(2022, 11, 20, 5, 28, 30)
-                .unwrap()
-                .into(),
+            timestamp: "2022-11-20T05:28:30Z".parse().unwrap(),
             id: "thing1".into(),
         };
         assert_eq!(EventMetadata::from_filename(filename).unwrap(), expected);
@@ -102,13 +95,17 @@ mod test {
         let filename = "2022-11-20T05:28:30+00:00_thing_1.json";
 
         let expected = EventMetadata {
-            timestamp: Utc
-                .with_ymd_and_hms(2022, 11, 20, 5, 28, 30)
-                .unwrap()
-                .into(),
+            timestamp: "2022-11-20T05:28:30Z".parse().unwrap(),
             id: "thing_1".into(),
         };
         assert_eq!(EventMetadata::from_filename(filename).unwrap(), expected);
+    }
+
+    #[test]
+    fn test_from_filename_preserves_non_utc_offset() {
+        let filename = "2022-11-20T05:28:30+05:00_thing1.json";
+        let metadata = EventMetadata::from_filename(filename).unwrap();
+        assert_eq!(metadata.filename(), filename);
     }
 
     #[test]
@@ -157,8 +154,9 @@ mod test {
             }
         );
 
-        let trigger_time: DateTime<Utc> = trigger.metadata.timestamp.into();
-        assert!(Utc::now() - trigger_time < chrono::Duration::try_milliseconds(100).unwrap());
+        assert!(
+            OffsetTimestamp::now() - trigger.metadata.timestamp < SignedDuration::from_millis(100)
+        );
     }
 
     #[test]
@@ -170,7 +168,7 @@ mod test {
             post: Duration::from_secs(120),
         };
 
-        let time = Utc.with_ymd_and_hms(2022, 11, 20, 5, 30, 0).unwrap().into();
+        let time: OffsetTimestamp = "2022-11-20T05:30:00Z".parse().unwrap();
 
         let cmd = TriggerCommand {
             id: "door sensor".into(),
@@ -203,7 +201,7 @@ mod test {
         let t = Trigger {
             metadata: EventMetadata {
                 id: "trig1".into(),
-                timestamp: Utc.with_ymd_and_hms(2022, 11, 20, 5, 30, 0).unwrap().into(),
+                timestamp: "2022-11-20T05:30:00Z".parse().unwrap(),
             },
             reason: "Something happened".into(),
             cameras: vec!["camera-1".into()],
@@ -213,11 +211,11 @@ mod test {
 
         assert_eq!(
             t.start_time(),
-            Utc.with_ymd_and_hms(2022, 11, 20, 5, 28, 30).unwrap(),
+            "2022-11-20T05:28:30Z".parse::<OffsetTimestamp>().unwrap(),
         );
         assert_eq!(
             t.end_time(),
-            Utc.with_ymd_and_hms(2022, 11, 20, 5, 32, 30).unwrap(),
+            "2022-11-20T05:32:30Z".parse::<OffsetTimestamp>().unwrap(),
         );
     }
 }

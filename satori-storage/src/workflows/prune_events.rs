@@ -1,11 +1,10 @@
 use crate::{Provider, StorageError, StorageResult};
-use chrono::{DateTime, FixedOffset};
-use satori_common::EventMetadata;
+use satori_common::{EventMetadata, OffsetTimestamp};
 use tracing::{error, info};
 
 pub async fn prune_events_older_than(
     storage: Provider,
-    time: DateTime<FixedOffset>,
+    time: OffsetTimestamp,
 ) -> StorageResult<()> {
     info!("Getting event list");
     let event_filenames = storage.list_events().await?;
@@ -41,7 +40,6 @@ pub async fn prune_events_older_than(
 mod test {
     use super::*;
     use crate::{EncryptionKey, KeyOperations};
-    use chrono::{FixedOffset, NaiveDate, Utc};
     use satori_common::{Event, EventMetadata};
     use url::Url;
 
@@ -53,15 +51,10 @@ mod test {
             .put_event(&Event {
                 metadata: EventMetadata {
                     id: "test-1".into(),
-                    timestamp: NaiveDate::from_ymd_opt(2023, 3, 1)
-                        .unwrap()
-                        .and_hms_opt(12, 0, 0)
-                        .unwrap()
-                        .and_local_timezone(FixedOffset::east_opt(0).unwrap())
-                        .unwrap(),
+                    timestamp: "2023-03-01T12:00:00Z".parse().unwrap(),
                 },
-                start: Utc::now().into(),
-                end: Utc::now().into(),
+                start: OffsetTimestamp::now(),
+                end: OffsetTimestamp::now(),
                 reasons: Default::default(),
                 cameras: Default::default(),
             })
@@ -72,15 +65,10 @@ mod test {
             .put_event(&Event {
                 metadata: EventMetadata {
                     id: "test-2".into(),
-                    timestamp: NaiveDate::from_ymd_opt(2023, 3, 1)
-                        .unwrap()
-                        .and_hms_opt(12, 10, 0)
-                        .unwrap()
-                        .and_local_timezone(FixedOffset::east_opt(0).unwrap())
-                        .unwrap(),
+                    timestamp: "2023-03-01T12:10:00Z".parse().unwrap(),
                 },
-                start: Utc::now().into(),
-                end: Utc::now().into(),
+                start: OffsetTimestamp::now(),
+                end: OffsetTimestamp::now(),
                 reasons: Default::default(),
                 cameras: Default::default(),
             })
@@ -91,15 +79,10 @@ mod test {
             .put_event(&Event {
                 metadata: EventMetadata {
                     id: "test-3".into(),
-                    timestamp: NaiveDate::from_ymd_opt(2023, 3, 2)
-                        .unwrap()
-                        .and_hms_opt(7, 0, 0)
-                        .unwrap()
-                        .and_local_timezone(FixedOffset::east_opt(0).unwrap())
-                        .unwrap(),
+                    timestamp: "2023-03-02T07:00:00Z".parse().unwrap(),
                 },
-                start: Utc::now().into(),
-                end: Utc::now().into(),
+                start: OffsetTimestamp::now(),
+                end: OffsetTimestamp::now(),
                 reasons: Default::default(),
                 cameras: Default::default(),
             })
@@ -113,17 +96,9 @@ mod test {
     async fn test_prune_events_older_than_noop() {
         let provider = build_test_storage().await;
 
-        prune_events_older_than(
-            provider.clone(),
-            NaiveDate::from_ymd_opt(2023, 3, 1)
-                .unwrap()
-                .and_hms_opt(9, 0, 0)
-                .unwrap()
-                .and_local_timezone(FixedOffset::east_opt(0).unwrap())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
+        prune_events_older_than(provider.clone(), "2023-03-01T09:00:00Z".parse().unwrap())
+            .await
+            .unwrap();
 
         let events = provider.list_events().await.unwrap();
         assert_eq!(events.len(), 3);
@@ -133,17 +108,9 @@ mod test {
     async fn test_prune_events_older_than() {
         let provider = build_test_storage().await;
 
-        prune_events_older_than(
-            provider.clone(),
-            NaiveDate::from_ymd_opt(2023, 3, 1)
-                .unwrap()
-                .and_hms_opt(21, 0, 0)
-                .unwrap()
-                .and_local_timezone(FixedOffset::east_opt(0).unwrap())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
+        prune_events_older_than(provider.clone(), "2023-03-01T21:00:00Z".parse().unwrap())
+            .await
+            .unwrap();
 
         let events = provider.list_events().await.unwrap();
         assert_eq!(events.len(), 1);
