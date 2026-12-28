@@ -20,7 +20,15 @@
 
         # Rust dependency linting
         cargo-deny
+
+        # FFmpeg build dependencies
+        pkg-config
+        ffmpeg
+        llvmPackages.libclang
       ];
+
+      # Required by bindgen when building ffmpeg-sys-next
+      LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
     };
   };
 }
