@@ -1,7 +1,6 @@
 mod config;
-mod ffmpeg;
-mod jpeg_frame_decoder;
 mod o11y;
+mod recorder;
 mod utils;
 
 use axum::{
@@ -14,7 +13,9 @@ use axum::{
 };
 use bytes::{BufMut, Bytes};
 use clap::Parser;
+use futures::StreamExt;
 use miette::{Context, IntoDiagnostic};
+use recorder::Health;
 use satori_common::OffsetTimestamp;
 use serde::Deserialize;
 use std::{
@@ -22,14 +23,25 @@ use std::{
     net::SocketAddr,
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 use tokio::net::TcpListener;
+use tokio::sync::broadcast::{Receiver, Sender, error::RecvError};
 use tokio_stream::wrappers::BroadcastStream;
 use tower_http::services::ServeDir;
 use tracing::{error, info, warn};
 
 type SharedImageData = Arc<Mutex<Option<Bytes>>>;
+
+/// Interval between stream health metric refreshes.
+const STREAM_METRICS_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Interval between storage metric refreshes.
+const STORAGE_METRICS_INTERVAL: Duration = Duration::from_secs(30);
+
+/// Upper bound on how long to wait for the HTTP server to finish handling
+/// in-flight requests during shutdown.
+const SERVER_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Run the camera agent.
 ///
@@ -55,9 +67,12 @@ pub(crate) struct Cli {
 
 #[derive(Clone)]
 struct AppContext {
-    frame_image: Arc<Mutex<Option<Bytes>>>,
-    jpeg_multipart_tx: tokio::sync::broadcast::Sender<Bytes>,
+    frame_image: SharedImageData,
+    jpeg_multipart_tx: Sender<Bytes>,
     playlist_filename: PathBuf,
+    health: Arc<Health>,
+    stall_timeout: Duration,
+    shutdown: tokio::sync::watch::Receiver<bool>,
 }
 
 #[tokio::main]
@@ -65,24 +80,35 @@ async fn main() -> miette::Result<()> {
     tracing_subscriber::fmt::init();
 
     let cli = Cli::parse();
-    let config: config::Config = satori_common::load_config_file(&cli.config)?;
+    let config: config::Config = config::load(&cli.config)?;
 
-    info!("FFmpeg version: {}", ffmpeg::get_ffmpeg_version());
+    ffmpeg_next::log::set_level(ffmpeg_next::log::Level::Warning);
+
+    info!(
+        "FFmpeg libraries: avformat={}, avcodec={}, swscale={}",
+        ffmpeg_next::format::version(),
+        ffmpeg_next::codec::version(),
+        ffmpeg_next::software::scaling::version(),
+    );
 
     o11y::init(cli.observability_address)?;
+
+    metrics::gauge!(o11y::METRIC_BUILD_INFO, "version" => satori_common::version!()).increment(1);
 
     // Create video output directory
     fs::create_dir_all(&config.video_directory)
         .into_diagnostic()
         .wrap_err("Failed to create output directory")?;
 
-    // Channel for JPEG frames
-    let (jpeg_tx, mut jpeg_rx) = tokio::sync::broadcast::channel(8);
+    let playlist_filename = recorder::playlist_filename(&config);
 
-    // Start streamer
-    let mut streamer = ffmpeg::Streamer::new(config.clone(), jpeg_tx);
-    let playlist_filename = streamer.playlist_filename();
-    streamer.start().await;
+    // Channel for JPEG frames
+    let (jpeg_tx, jpeg_rx) = tokio::sync::broadcast::channel(8);
+    let health = Arc::new(Health::default());
+
+    // Start recording
+    let mut recorder = recorder::Recorder::new(config.clone(), health.clone(), jpeg_tx);
+    recorder.start().await;
 
     // Configure HTTP server listener
     let listener = TcpListener::bind(&cli.http_server_address)
@@ -97,10 +123,15 @@ async fn main() -> miette::Result<()> {
     let frame_image = SharedImageData::default();
     let (jpeg_multipart_tx, _) = tokio::sync::broadcast::channel::<Bytes>(8);
 
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+
     let context = AppContext {
         frame_image: frame_image.clone(),
         jpeg_multipart_tx: jpeg_multipart_tx.clone(),
         playlist_filename: playlist_filename.clone(),
+        health: health.clone(),
+        stall_timeout: config.stall_timeout(),
+        shutdown: shutdown_rx.clone(),
     };
 
     let app = Router::new()
@@ -108,62 +139,185 @@ async fn main() -> miette::Result<()> {
         .route("/jpeg", get(jpeg_handler))
         .route("/mjpeg", get(mjpeg_handler))
         .route("/hls", get(hls_handler))
+        .route("/healthz", get(healthz_handler))
         .nest_service("/hls/", ServeDir::new(config.video_directory.clone()))
+        .layer(axum::middleware::from_fn(o11y::observe_request))
         .with_state(context);
 
     // Start HTTP server
     info!("Starting HTTP server on {}", cli.http_server_address);
-    let server_handle = tokio::spawn(async move {
-        axum::serve(listener, app).await.unwrap();
-    });
-
-    let mut metrics_interval = tokio::time::interval(Duration::from_secs(30));
-    loop {
-        tokio::select! {
-            Ok(image) = jpeg_rx.recv() => {
-                let mut body = bytes::BytesMut::new();
-                body.put_slice(b"--frame\r\n");
-                body.put_slice(format!("{}: image/jpeg\r\n", header::CONTENT_TYPE).as_bytes());
-                body.put_slice(format!("{}: {}\r\n", header::CONTENT_LENGTH, image.len()).as_bytes());
-                body.put_slice(b"\r\n");
-                body.put_slice(&image);
-                let _ = jpeg_multipart_tx.send(body.into());
-
-                let _ = frame_image.lock().unwrap().replace(image);
+    let server = {
+        let mut shutdown_rx = shutdown_rx.clone();
+        tokio::spawn(async move {
+            if let Err(error) = axum::serve(listener, app)
+                .with_graceful_shutdown(async move {
+                    let _ = shutdown_rx.changed().await;
+                })
+                .await
+            {
+                error!("HTTP server error: {error}");
             }
-            _ = metrics_interval.tick() => {
-                if let Err(e) = o11y::update_segment_count_metric(&playlist_filename).await {
-                    warn!("Failed to update segment count metric: {e}");
-                }
+        })
+    };
 
-                if let Err(e) = o11y::update_disk_usage_metric(&config) {
-                    warn!("Failed to update disk usage metric: {e}");
-                }
-            }
-            _ = tokio::signal::ctrl_c() => {
-                info!("Exiting");
-                break;
-            }
-        }
-    }
+    let snapshots = tokio::spawn(publish_snapshots(
+        jpeg_rx,
+        frame_image,
+        jpeg_multipart_tx,
+        shutdown_rx.clone(),
+    ));
+    let stream_metrics = tokio::spawn(refresh_stream_metrics(
+        health.clone(),
+        playlist_filename.clone(),
+        config.clone(),
+        shutdown_rx.clone(),
+    ));
+    let storage_metrics = tokio::spawn(refresh_storage_metrics(
+        playlist_filename.clone(),
+        config.clone(),
+        shutdown_rx,
+    ));
 
-    // Stop streamer
-    streamer.stop().await;
+    shutdown_signal().await?;
+
+    info!("Exiting");
+    let _ = shutdown_tx.send(true);
+
+    // Stop recording
+    recorder.stop().await;
 
     // Stop server
     info!("Stopping HTTP server");
-    server_handle.abort();
-    let _ = server_handle.await;
+    match tokio::time::timeout(SERVER_SHUTDOWN_TIMEOUT, server).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => error!("HTTP server task failed: {error}"),
+        Err(_) => {
+            warn!("HTTP server did not shut down within {SERVER_SHUTDOWN_TIMEOUT:?}, abandoning it")
+        }
+    }
+    let _ = snapshots.await;
+    let _ = stream_metrics.await;
+    let _ = storage_metrics.await;
 
     Ok(())
+}
+
+/// Resolves when the process should begin shutting down: on SIGINT or, on
+/// Unix systems, SIGTERM.
+async fn shutdown_signal() -> miette::Result<()> {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+
+        let mut interrupt = signal(SignalKind::interrupt())
+            .into_diagnostic()
+            .wrap_err("Failed to register a SIGINT handler")?;
+        let mut terminate = signal(SignalKind::terminate())
+            .into_diagnostic()
+            .wrap_err("Failed to register a SIGTERM handler")?;
+
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
+        }
+    }
+
+    #[cfg(not(unix))]
+    {
+        tokio::signal::ctrl_c()
+            .await
+            .into_diagnostic()
+            .wrap_err("Failed to register a signal handler")?;
+    }
+
+    Ok(())
+}
+
+/// Forwards decoded snapshots to the `/jpeg` and `/mjpeg` endpoints.
+async fn publish_snapshots(
+    mut jpeg_rx: Receiver<Bytes>,
+    frame_image: SharedImageData,
+    jpeg_multipart_tx: Sender<Bytes>,
+    mut shutdown: tokio::sync::watch::Receiver<bool>,
+) {
+    loop {
+        tokio::select! {
+            received = jpeg_rx.recv() => {
+                match received {
+                    Ok(image) => {
+                        let mut body = bytes::BytesMut::new();
+                        body.put_slice(b"--frame\r\n");
+                        body.put_slice(format!("{}: image/jpeg\r\n", header::CONTENT_TYPE).as_bytes());
+                        body.put_slice(format!("{}: {}\r\n", header::CONTENT_LENGTH, image.len()).as_bytes());
+                        body.put_slice(b"\r\n");
+                        body.put_slice(&image);
+                        let _ = jpeg_multipart_tx.send(body.into());
+
+                        if let Ok(mut current) = frame_image.lock() {
+                            *current = Some(image);
+                        }
+                    }
+                    Err(RecvError::Lagged(missed)) => {
+                        warn!("Skipped {missed} snapshot(s) for slow consumers");
+                    }
+                    Err(RecvError::Closed) => break,
+                }
+            }
+            _ = shutdown.changed() => break,
+        }
+    }
+}
+
+async fn refresh_stream_metrics(
+    health: Arc<Health>,
+    playlist_filename: PathBuf,
+    config: config::Config,
+    mut shutdown: tokio::sync::watch::Receiver<bool>,
+) {
+    let mut interval = tokio::time::interval(STREAM_METRICS_INTERVAL);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+    loop {
+        tokio::select! {
+            _ = interval.tick() => {
+                o11y::update_stream_metrics(&health, &playlist_filename, config.stall_timeout()).await;
+            }
+            _ = shutdown.changed() => break,
+        }
+    }
+}
+
+async fn refresh_storage_metrics(
+    playlist_filename: PathBuf,
+    config: config::Config,
+    mut shutdown: tokio::sync::watch::Receiver<bool>,
+) {
+    let mut interval = tokio::time::interval(STORAGE_METRICS_INTERVAL);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+    loop {
+        tokio::select! {
+            _ = interval.tick() => {
+                if let Err(error) = o11y::update_segment_count_metric(&playlist_filename).await {
+                    warn!("Failed to update segment count metric: {error}");
+                }
+
+                let config = config.clone();
+                match tokio::task::spawn_blocking(move || o11y::update_disk_usage_metric(&config)).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => warn!("Failed to update disk usage metric: {error}"),
+                    Err(error) => error!("Disk usage metric task failed: {error}"),
+                }
+            }
+            _ = shutdown.changed() => break,
+        }
+    }
 }
 
 async fn player_handler(
     State(_ctx): State<AppContext>,
     Query(params): Query<HlsQueryParams>,
 ) -> Response {
-    metrics::counter!(o11y::METRIC_HTTP_REQUESTS, "path" => "/player").increment(1);
-
     // Build query string for HLS endpoint
     let mut query_params = Vec::new();
     if let Some(since) = &params.since {
@@ -184,18 +338,26 @@ async fn player_handler(
 }
 
 async fn jpeg_handler(State(ctx): State<AppContext>) -> Response {
-    metrics::counter!(o11y::METRIC_HTTP_REQUESTS, "path" => "/jpeg").increment(1);
-
-    match ctx.frame_image.lock().unwrap().as_ref() {
-        Some(image) => ([(header::CONTENT_TYPE, "image/jpeg")], image.clone()).into_response(),
-        None => StatusCode::NOT_FOUND.into_response(),
+    match ctx.frame_image.lock() {
+        Ok(frame_image) => match frame_image.as_ref() {
+            Some(image) => ([(header::CONTENT_TYPE, "image/jpeg")], image.clone()).into_response(),
+            None => StatusCode::NOT_FOUND.into_response(),
+        },
+        Err(error) => {
+            error!("Frame image lock was poisoned: {error}");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
     }
 }
 
 async fn mjpeg_handler(State(ctx): State<AppContext>) -> Response {
-    metrics::counter!(o11y::METRIC_HTTP_REQUESTS, "path" => "/mjpeg").increment(1);
-
-    let stream = BroadcastStream::new(ctx.jpeg_multipart_tx.subscribe());
+    // End the stream when the agent shuts down. Otherwise an open viewer
+    // would keep the connection, and therefore graceful shutdown, alive
+    // forever, because the multipart sender outlives the shutdown signal.
+    let mut shutdown = ctx.shutdown.clone();
+    let stream = BroadcastStream::new(ctx.jpeg_multipart_tx.subscribe()).take_until(async move {
+        let _ = shutdown.changed().await;
+    });
     let body = Body::from_stream(stream);
 
     let response = (
@@ -206,6 +368,25 @@ async fn mjpeg_handler(State(ctx): State<AppContext>) -> Response {
         body,
     );
     response.into_response()
+}
+
+/// Reports whether the agent is actively recording, so that orchestrators can
+/// tell a live process from one that has lost its camera.
+async fn healthz_handler(State(ctx): State<AppContext>) -> Response {
+    let state = ctx.health.state(ctx.stall_timeout, SystemTime::now());
+
+    let status = if state.is_healthy() {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+
+    (
+        status,
+        [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+        format!("{}\n", state.as_str()),
+    )
+        .into_response()
 }
 
 #[derive(Debug, Deserialize)]
@@ -221,10 +402,8 @@ async fn hls_handler(
     State(ctx): State<AppContext>,
     Query(params): Query<HlsQueryParams>,
 ) -> Response {
-    metrics::counter!(o11y::METRIC_HTTP_REQUESTS, "path" => "/hls").increment(1);
-
     let f = async || -> miette::Result<Response> {
-        let mut playlist = utils::load_playlist(&ctx.playlist_filename).await?;
+        let mut playlist = utils::load_playlist_or_empty(&ctx.playlist_filename).await?;
 
         // Parse 'since' if provided
         let start = if let Some(since) = &params.since {
