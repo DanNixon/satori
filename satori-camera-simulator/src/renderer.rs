@@ -163,9 +163,9 @@ fn measure_text(font: &FontRef<'static>, font_size: u32, text: &str) -> u32 {
 
 /// Renders synthetic camera frames as `YUV420p` planes showing the current
 /// time on two dials (one revolution per second and one revolution per
-/// minute) and a scannable QR code of the custom text, over a colour
-/// gradient background that repeats every [`GRADIENT_PERIOD_SECONDS`]
-/// seconds.
+/// minute) and a scannable QR code encoding every displayed line as JSON,
+/// over a colour gradient background that repeats every
+/// [`GRADIENT_PERIOD_SECONDS`] seconds.
 ///
 /// The Y plane is kept as an [`image::GrayImage`] so only the dynamic overlay
 /// regions are cleared and redrawn each frame. The U/V planes are rewritten
@@ -181,14 +181,17 @@ pub struct FrameRenderer {
     font: FontRef<'static>,
     user_text: String,
     settings_line: String,
+    /// QR modules for the on-screen information, rebuilt once per second.
     qr: Option<QrModules>,
+    /// Unix second the cached [`QrModules`] were built for.
+    qr_second: i64,
     layout: Layout,
 }
 
 impl FrameRenderer {
     /// Allocates the YUV420p planes and pre-computes the overlay layout for
-    /// the given resolution, drawing `text` as a custom overlay line and as
-    /// a QR code, and `settings` as a stream-settings line.
+    /// the given resolution, drawing `text` as a custom overlay line and
+    /// `settings` as a stream-settings line.
     ///
     /// # Errors
     ///
@@ -202,18 +205,6 @@ impl FrameRenderer {
         )
         .expect("Y plane buffer size matches dimensions");
         let chroma_size = (width / 2) as usize * (height / 2) as usize;
-        // Text too long for any QR version simply skips the QR code; the
-        // text itself is still drawn as an overlay line.
-        let qr = qrcode::QrCode::with_error_correction_level(text, qrcode::EcLevel::L)
-            .ok()
-            .map(|code| QrModules {
-                size: code.width(),
-                dark: code
-                    .to_colors()
-                    .into_iter()
-                    .map(|color| color == qrcode::Color::Dark)
-                    .collect(),
-            });
         Ok(Self {
             y_plane,
             u_plane: vec![NEUTRAL_CHROMA; chroma_size],
@@ -222,7 +213,8 @@ impl FrameRenderer {
             font,
             user_text: text.to_owned(),
             settings_line: settings.to_owned(),
-            qr,
+            qr: None,
+            qr_second: i64::MIN,
         })
     }
 
@@ -239,6 +231,26 @@ impl FrameRenderer {
         );
         let rfc3339_line = zoned.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
         let second = u32::from(zoned.second().max(0) as u8);
+
+        // The QR payload only changes when the displayed second changes, so
+        // the modules are rebuilt once per second and cached.
+        let unix_second = timestamp.as_second();
+        if self.qr_second != unix_second {
+            let payload = self.qr_payload(timestamp);
+            self.qr_second = unix_second;
+            // Payload too long for any QR version simply skips the QR code;
+            // the information is still drawn as overlay text.
+            self.qr = qrcode::QrCode::with_error_correction_level(&payload, qrcode::EcLevel::L)
+                .ok()
+                .map(|code| QrModules {
+                    size: code.width(),
+                    dark: code
+                        .to_colors()
+                        .into_iter()
+                        .map(|color| color == qrcode::Color::Dark)
+                        .collect(),
+                });
+        }
 
         // Fraction of the current minute, driving the minutes dial, which
         // completes one revolution per minute.
@@ -301,6 +313,23 @@ impl FrameRenderer {
         if let Some(qr) = &self.qr {
             draw_qr(&mut canvas, layout.qr_plate, qr);
         }
+    }
+
+    /// Builds the JSON payload encoded by the QR code: every line displayed
+    /// on the frame, with timestamps truncated to second precision.
+    fn qr_payload(&self, timestamp: Timestamp) -> String {
+        let zoned = timestamp.to_zoned_datetime(tz::TimeZone::UTC);
+        let rfc3339 = zoned.strftime("%Y-%m-%dT%H:%M:%SZ").to_string();
+        let version = satori_common::version!();
+        serde_json::json!({
+            "title": TITLE,
+            "version": version,
+            "settings": self.settings_line,
+            "unix_timestamp": timestamp.as_second(),
+            "rfc3339": rfc3339,
+            "text": self.user_text,
+        })
+        .to_string()
     }
 
     /// Rewrites the U/V planes with a colour gradient that repeats every
@@ -413,7 +442,7 @@ impl OverlayCanvas<'_> {
     }
 }
 
-/// Pre-computed QR code modules for the custom text overlay.
+/// Pre-computed QR code modules for the on-screen information.
 #[derive(Debug)]
 struct QrModules {
     /// Number of modules per side.
@@ -919,24 +948,67 @@ mod tests {
         assert!(dark > 0, "QR code must contain dark modules");
     }
 
+    /// Extracts the raw pixels of the QR plate, for comparing QR codes
+    /// between frames or renderers.
+    fn qr_plate_strip(renderer: &FrameRenderer) -> Vec<u8> {
+        let plate = renderer.layout.qr_plate;
+        let (y, _, _) = renderer.yuv_planes();
+        (plate.top()..=plate.bottom())
+            .flat_map(|py| {
+                (plate.left()..=plate.right()).map(move |px| y[py as usize * 640 + px as usize])
+            })
+            .collect()
+    }
+
     #[test]
     fn qr_code_changes_with_the_custom_text() {
         let mut first = FrameRenderer::new(640, 480, "AAA", "-").unwrap();
         first.render(sample_timestamp(1_798_459_200));
         let mut second = FrameRenderer::new(640, 480, "BBB", "-").unwrap();
         second.render(sample_timestamp(1_798_459_200));
+        assert_ne!(qr_plate_strip(&first), qr_plate_strip(&second));
+    }
 
-        let plate = first.layout.qr_plate;
-        let strip = |y: &[u8]| -> Vec<u8> {
-            (plate.top()..=plate.bottom())
-                .flat_map(|py| {
-                    (plate.left()..=plate.right()).map(move |px| y[py as usize * 640 + px as usize])
-                })
-                .collect()
-        };
-        let (y_first, _, _) = first.yuv_planes();
-        let (y_second, _, _) = second.yuv_planes();
-        assert_ne!(strip(y_first), strip(y_second));
+    #[test]
+    fn qr_code_changes_between_seconds() {
+        let mut renderer = FrameRenderer::new(640, 480, "-", "-").unwrap();
+        renderer.render(sample_timestamp(1_798_459_200));
+        let first = qr_plate_strip(&renderer);
+        renderer.render(sample_timestamp(1_798_459_201));
+        assert_ne!(qr_plate_strip(&renderer), first);
+    }
+
+    #[test]
+    fn qr_code_is_stable_within_a_second() {
+        let mut renderer = FrameRenderer::new(640, 480, "-", "-").unwrap();
+        let base = sample_timestamp(1_798_459_200);
+        renderer.render(base);
+        let first = qr_plate_strip(&renderer);
+        let with_millis = base.checked_add(Span::new().milliseconds(500)).unwrap();
+        renderer.render(with_millis);
+        assert_eq!(qr_plate_strip(&renderer), first);
+    }
+
+    #[test]
+    fn qr_payload_covers_every_displayed_line() {
+        let renderer =
+            FrameRenderer::new(640, 480, "FRONT DOOR", "2560x1920 H.264 RTSP 15fps").unwrap();
+        let payload = renderer.qr_payload(sample_timestamp(1_798_459_200));
+        let parsed: serde_json::Value = serde_json::from_str(&payload).unwrap();
+        assert_eq!(parsed["title"], TITLE);
+        assert_eq!(parsed["version"], satori_common::version!());
+        assert_eq!(parsed["settings"], "2560x1920 H.264 RTSP 15fps");
+        assert_eq!(parsed["unix_timestamp"], 1_798_459_200);
+        assert_eq!(parsed["rfc3339"], "2026-12-28T12:00:00Z");
+        assert_eq!(parsed["text"], "FRONT DOOR");
+    }
+
+    #[test]
+    fn qr_payload_truncates_times_to_second_precision() {
+        let renderer = FrameRenderer::new(640, 480, "-", "-").unwrap();
+        let base = sample_timestamp(1_798_459_200);
+        let with_millis = base.checked_add(Span::new().milliseconds(999)).unwrap();
+        assert_eq!(renderer.qr_payload(with_millis), renderer.qr_payload(base));
     }
 
     #[test]
