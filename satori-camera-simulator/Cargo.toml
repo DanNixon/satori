@@ -9,7 +9,6 @@ ab_glyph.workspace = true
 bytes.workspace = true
 clap.workspace = true
 ffmpeg-next.workspace = true
-git-version.workspace = true
 image.workspace = true
 imageproc.workspace = true
 jiff.workspace = true

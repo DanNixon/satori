@@ -9,7 +9,6 @@ axum.workspace = true
 bytes.workspace = true
 clap.workspace = true
 futures.workspace = true
-git-version.workspace = true
 m3u8-rs.workspace = true
 metrics-exporter-prometheus.workspace = true
 metrics.workspace = true

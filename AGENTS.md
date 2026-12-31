@@ -8,7 +8,7 @@ Satori is a Network Video Recorder (NVR) for IP cameras, written in Rust.
 It records all cameras continuously as HLS segment files, and when an "event" is triggered via HTTP it archives the relevant time window of video to an object store (S3-compatible, local filesystem, or in-memory).
 See `docs/overview.md` and `docs/architecture.md`.
 
-Single Cargo workspace, Rust edition and toolchain set in `rust-toolchain.toml`.
+Single Cargo workspace, Rust toolchain provided via `nixpkgs` in `flake.nix`.
 Version number lives in `[workspace.package]` in the root `Cargo.toml`; binaries report it plus the git SHA via the `satori_common::version!()` macro.
 All dependencies specified in the workspace `Cargo.toml`.
 
@@ -34,13 +34,14 @@ All Rust commands are run from the workspace root.
 
 CI job order (must all pass): treefmt check → cargo-deny → clippy `-D warnings` → build → `cargo test` → container images → integration tests.
 
-Container images are built from the workspace root context, one Containerfile per deployable crate:
+Packages and OCI container images are built via Nix (`pkgs.dockerTools.buildImage`), one `default.nix` per binary crate:
 
 ```bash
-buildah build -f satori-agent/Containerfile -t satori-agent:latest .
+nix build .#satori-agent
+nix build .#satori-agent-container-image
 ```
 
-(`satori-agent`, `satori-archiver`, `satori-event-processor` each have a Containerfile; they build with `cargo build --release --package <name>` and run under `tini`.)
+(`satori-agent`, `satori-archiver`, `satori-camera-simulator`, `satori-event-processor`, `satori-storage-cli` each have a `default.nix` defining `<name>` and `<name>-container-image` running under `tini`. Rust packages are provided for all supported systems; container images are Linux-only.)
 
 ### Fake camera for development
 

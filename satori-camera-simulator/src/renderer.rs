@@ -24,7 +24,7 @@ const FONT_DATA: &[u8] = include_bytes!("../assets/DejaVuSansMono.ttf");
 const TITLE: &str = "Satori - Simulated Camera";
 
 /// Git revision of this build, embedded at compile time.
-const GIT_REVISION: &str = git_version::git_version!();
+const GIT_REVISION: &str = satori_common::git_revision!();
 
 /// Longest of the fixed timestamp lines, used to scale the font so the text
 /// always fits between the frame margins.
