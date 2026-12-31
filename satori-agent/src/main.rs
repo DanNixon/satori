@@ -178,8 +178,11 @@ async fn main() -> miette::Result<()> {
         shutdown_rx,
     ));
 
-    shutdown_signal().await?;
-
+    // Wait for shutdown
+    tokio::signal::ctrl_c()
+        .await
+        .into_diagnostic()
+        .wrap_err("Failed to register a signal handler")?;
     info!("Exiting");
     let _ = shutdown_tx.send(true);
 
@@ -198,37 +201,6 @@ async fn main() -> miette::Result<()> {
     let _ = snapshots.await;
     let _ = stream_metrics.await;
     let _ = storage_metrics.await;
-
-    Ok(())
-}
-
-/// Resolves when the process should begin shutting down: on SIGINT or, on
-/// Unix systems, SIGTERM.
-async fn shutdown_signal() -> miette::Result<()> {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{SignalKind, signal};
-
-        let mut interrupt = signal(SignalKind::interrupt())
-            .into_diagnostic()
-            .wrap_err("Failed to register a SIGINT handler")?;
-        let mut terminate = signal(SignalKind::terminate())
-            .into_diagnostic()
-            .wrap_err("Failed to register a SIGTERM handler")?;
-
-        tokio::select! {
-            _ = interrupt.recv() => {}
-            _ = terminate.recv() => {}
-        }
-    }
-
-    #[cfg(not(unix))]
-    {
-        tokio::signal::ctrl_c()
-            .await
-            .into_diagnostic()
-            .wrap_err("Failed to register a signal handler")?;
-    }
 
     Ok(())
 }
