@@ -55,11 +55,6 @@ hls_segment_time = 6
 # This will determine the duration of video that is retained (i.e. 14400 (hls_retained_segment_count) * 6 (hls_segment_time) = 86400 (1 day)).
 hls_retained_segment_count = 14400
 
-# Optional. Options passed to libav when opening the input, such as `timeout`
-# or `rtsp_transport`. See `supported-cameras.md` for examples.
-[stream.input_options]
-timeout = "5000000"
-
 # Optional. Generate presentation timestamps for streams that do not carry
 # them. Defaults to true.
 generate_pts = true
@@ -75,6 +70,12 @@ low_delay = true
 # Optional. Allow experimental codec compliance when decoding for snapshots.
 # Defaults to false.
 strict_experimental = false
+
+# Optional. Options passed to libav when opening the input, such as `timeout`
+# or `rtsp_transport`. See `supported-cameras.md` for examples.
+# This table must come last so the keys above stay in the `[stream]` table.
+[stream.input_options]
+timeout = "5000000"
 ```
 
 Unknown keys are rejected, so a typo in a key name is reported at startup rather than ignored.
