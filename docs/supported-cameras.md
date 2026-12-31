@@ -1,8 +1,11 @@
 # Supported/Tested cameras
 
 This lists some known working configurations for specific cameras.
-However, any video feed that is supported by ffmpeg will just work.
-Having `ffplay` correctly and reliably display the stream from your camera is a good indication that it will work well with Satori.
+However, any video feed that the [libav](https://ffmpeg.org/) libraries used by the agent can decode will just work.
+Having `ffplay` correctly and reliably display the stream from your camera is still a good indication that it will work well with Satori, since `ffplay` uses the same libraries.
+
+The agent enables timestamp generation, corrupt packet discarding and low latency decoding by default, so the options that older versions required in `ffmpeg_input_args` are no longer needed.
+Per-camera options that libav accepts when opening the input can be set under `stream.input_options`.
 
 ## [Reolink RLC-520A](https://reolink.com/product/rlc-520a/)
 
@@ -11,20 +14,11 @@ Having `ffplay` correctly and reliably display the stream from your camera is a 
 ```toml
 [stream]
 url = "https://<HOST>/flv?port=1935&app=bcs&stream=channel0_main.bcs&user=<USER>&password=<PASS>"
-ffmpeg_input_args = [
-  "-timeout",
-  "5000000",
-  "-avoid_negative_ts",
-  "make_zero",
-  "-fflags",
-  "+genpts+discardcorrupt",
-  "-flags",
-  "low_delay",
-  "-strict",
-  "experimental",
-]
 hls_segment_time = 6
 hls_retained_segment_count = 14400
+
+[stream.input_options]
+timeout = "5000000"
 ```
 
 ## [Reolink RLC-820A](https://reolink.com/product/rlc-820a/)
@@ -32,14 +26,6 @@ hls_retained_segment_count = 14400
 ```toml
 [stream]
 url = "rtsp://<USER>:<PASS>@<HOST>/Preview_01_main"
-ffmpeg_input_args = [
-  "-fflags",
-  "+genpts+discardcorrupt",
-  "-flags",
-  "low_delay",
-  "-strict",
-  "experimental",
-]
 hls_segment_time = 6
 hls_retained_segment_count = 14400
 ```
@@ -48,14 +34,7 @@ hls_retained_segment_count = 14400
 
 ```toml
 [stream]
-url = "rtsp://admin:asdf1234@10.1.11.63/Preview_01_main"
 url = "rtsp://<USER>:<PASS>@<HOST>/s0"
-ffmpeg_input_args = [
-  "-fflags",
-  "+genpts+discardcorrupt",
-  "-flags",
-  "low_delay",
-]
 hls_segment_time = 6
 hls_retained_segment_count = 14400
 ```

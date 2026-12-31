@@ -1,7 +1,7 @@
 # Overview
 
 Satori is a Network Video Recorder (NVR) primarily designed for network accessible CCTV cameras.
-Much of the video handling uses [`ffmpeg`](https://ffmpeg.org/) behind the scenes, so source device support is largely limited only by what can be made to work with `ffmpeg`.
+Video handling uses the [`ffmpeg`](https://ffmpeg.org/) libraries (libav) linked in-process, so source device support is largely limited only by what libav supports.
 
 Each NVR does things slightly differently, some allowing a large degree of freedom as to how recording and archiving work.
 Satori is very opinionated, i.e. it only really has one mode of operation.

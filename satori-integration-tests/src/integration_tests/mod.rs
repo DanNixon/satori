@@ -6,6 +6,7 @@ fn init() {
         .init();
 }
 
+mod agent;
 mod one;
 mod two;
 mod two_local;

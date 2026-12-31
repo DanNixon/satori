@@ -15,7 +15,7 @@ All dependencies specified in the workspace `Cargo.toml`.
 ## Development environment
 
 The project uses Nix (`.envrc` runs `use flake` via direnv).
-The dev shell provides the Rust toolchain, formatters, tools and dependencies.
+The dev shell provides the Rust toolchain, formatters, tools and dependencies, including the FFmpeg libraries that `satori-agent` and `satori-camera-simulator` link against.
 
 ## Commands
 
@@ -57,7 +57,8 @@ The `satori-integration-tests` crate holds end-to-end tests under `src/integrati
 Gotchas that will cost you time:
 
 - **`cargo test` requires podman.** The `satori-storage` provider tests start a Garage (S3-compatible) container in a `#[ctor]` at test-binary startup (`satori-storage/src/provider/test/mod.rs`, image `docker.io/dxflrs/garage:v2.4.1`). Without podman installed, the whole `satori-storage` test binary panics before any test runs. This is why CI runs on ubuntu-latest (podman preinstalled).
-- **Integration tests are `#[ignore]`d** and must be run explicitly with `-- --ignored`. They bind fixed ports (`8000`, `8001`, `9090`, `9091`) and share one Garage instance, hence CI's `--test-threads=1`.
+- **Integration tests are `#[ignore]`d** and must be run explicitly with `-- --ignored`. They bind fixed ports (`8000`, `8001`, `8002`, `9090`, `9091`, `8555`) and share one Garage instance, hence CI's `--test-threads=1`.
+- The agent integration test also runs `satori-camera-simulator` as its camera source, so it needs the FFmpeg libraries in the build environment (see the development environment note above).
 - **Integration tests launch release builds implicitly.** `CargoBinaryRunner` (`satori-testing-utils/src/cargo.rs`) runs `cargo run --bin <name> --release` for each component under test, so the first run compiles in release mode (slow). Binaries are stopped with SIGINT on drop.
 - **`unused_crate_dependencies = "deny"` is set in every crate.** If you remove the last use of a dependency you must also remove it from that crate's `Cargo.toml`, or compilation fails. Same in reverse: adding a dependency to `Cargo.toml` but not using it fails the build.
 - Storage provider tests run the same test bodies against three backends (`memory:///`, `file://`, `s3://`) via the `all_storage_tests!` macro; when adding a provider test, add the name to that macro list rather than writing a new test.
@@ -77,7 +78,7 @@ Test helpers live in `satori-testing-utils`:
 | `satori-common` | lib | Shared types: `Event`, `Trigger`/`TriggerTemplate`, `OffsetTimestamp`, message schemas, HLS helpers, `load_config_file`, `version!` |
 | `satori-storage` | lib | Storage `Provider` over `object_store` (memory/file/S3) with AES-256-GCM encryption at rest; retention/prune/export workflows |
 | `satori-storage-cli` | bin | CLI over `satori-storage` (list/get/delete/prune/export/explore TUI/generate-key) |
-| `satori-agent` | bin | One instance per camera: supervises `ffmpeg` to transcode camera input into retained HLS segments + JPEG/MJPEG frames; axum HTTP server (`/hls`, `/jpeg`, `/mjpeg`, `/player`) |
+| `satori-agent` | bin | One instance per camera: captures camera input in-process via the libav libraries and remuxes it into retained HLS segments + JPEG/MJPEG snapshots; axum HTTP server (`/hls`, `/jpeg`, `/mjpeg`, `/player`, `/healthz`) |
 | `satori-event-processor` | bin | Receives `POST /trigger`, manages event lifecycle, fetches segments from agents' HLS endpoints, submits archive tasks to archivers |
 | `satori-archiver` | bin | HTTP API (`POST /event`, `POST /video/{camera}`) that writes encrypted events/segments into the storage provider |
 | `satori-camera-simulator` | bin | Synthetic RTSP/RTMP camera for testing (renders current time via ffmpeg/x264/x265 + xiu) |
@@ -86,9 +87,9 @@ Test helpers live in `satori-testing-utils`:
 
 ## Architecture and data flow
 
-Recording path: camera → `satori-agent` (ffmpeg, `-c copy`, HLS output with `-hls_flags append_list+delete_segments`, segment count determines retention window: `hls_segment_time * hls_retained_segment_count`) → local video directory.
-The agent also decodes 1 fps JPEG frames from ffmpeg's stdout for the `/jpeg` and `/mjpeg` endpoints.
-ffmpeg is restarted automatically after unexpected exits (`ffmpeg_restart_delay`); it is spawned with `setsid` and stopped via SIGINT.
+Recording path: camera → `satori-agent` (libav demuxer, stream copy into the `hls` muxer with `hls_flags=append_list+delete_segments`, segment count determines retention window: `hls_segment_time * hls_retained_segment_count`) → local video directory.
+The agent also decodes video in-process and produces 1 fps JPEG snapshots for the `/jpeg` and `/mjpeg` endpoints.
+The capture pipeline runs on a dedicated thread supervised with exponential backoff; a stall watchdog reopens the input when no data arrives within `stall_timeout`, and `/healthz` reports the resulting state.
 
 Event path:
 
