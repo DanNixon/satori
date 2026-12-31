@@ -1,0 +1,12 @@
+# Local cluster and image registry used by the integration tests.
+apiVersion: ctlptl.dev/v1alpha1
+kind: Registry
+name: ctlptl-registry
+listenAddress: 127.0.0.1
+port: 5005
+---
+apiVersion: ctlptl.dev/v1alpha1
+kind: Cluster
+name: kind-satori-integration-tests
+product: kind
+registry: ctlptl-registry

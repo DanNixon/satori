@@ -13,6 +13,7 @@ use std::{
 };
 use tokio::{net::TcpListener, task::JoinHandle};
 
+#[derive(Clone)]
 pub struct DummyStreamParams {
     start_time: Timestamp,
     segment_duration: Duration,
@@ -37,6 +38,14 @@ impl DummyStreamParams {
             segment_duration,
             segment_count,
         }
+    }
+
+    /// Render the stream as an HLS media playlist.
+    pub fn playlist(&self) -> String {
+        let playlist: MediaPlaylist = self.clone().into();
+        let mut contents = Vec::new();
+        playlist.write_to(&mut contents).unwrap();
+        String::from_utf8(contents).unwrap()
     }
 }
 

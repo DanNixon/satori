@@ -45,6 +45,12 @@
           # Container image management
           skopeo
 
+          # Integration test environment
+          tilt
+          ctlptl
+          kind
+          kubectl
+
           # Build dependencies
           pkg-config
           aws-lc
