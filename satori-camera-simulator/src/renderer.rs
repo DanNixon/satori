@@ -23,9 +23,6 @@ const FONT_DATA: &[u8] = include_bytes!("../assets/DejaVuSansMono.ttf");
 /// Title drawn at the top of every frame.
 const TITLE: &str = "Satori - Simulated Camera";
 
-/// Git revision of this build, embedded at compile time.
-const GIT_REVISION: &str = satori_common::git_revision!();
-
 /// Longest of the fixed timestamp lines, used to scale the font so the text
 /// always fits between the frame margins.
 const LONGEST_OVERLAY_LINE: &str = "RFC 3339: 2026-12-28T12:00:00.123Z";
@@ -82,7 +79,7 @@ impl Layout {
         // overlay line fits.
         let fit_lines = [
             TITLE,
-            GIT_REVISION,
+            &satori_common::version!(),
             LONGEST_OVERLAY_LINE,
             settings,
             user_text,
@@ -272,7 +269,7 @@ impl FrameRenderer {
         let text_scale = PxScale::from(layout.font_size as f32);
         let lines = [
             TITLE,
-            GIT_REVISION,
+            &satori_common::version!(),
             &self.settings_line,
             &unix_line,
             &rfc3339_line,
