@@ -1,3 +1,6 @@
+#[doc(hidden)]
+pub use git_version;
+
 pub mod camera_config;
 mod config_file;
 mod event;

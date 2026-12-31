@@ -9,6 +9,9 @@ on:
       - 'v*'
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   formatting-and-quality:
     name: Formatting and Quality
@@ -39,39 +42,36 @@ jobs:
       - formatting-and-quality
     runs-on: ubuntu-latest
 
+    permissions:
+      contents: read
+      actions: write # actions/upload-artifact
+
     strategy:
       matrix:
         package:
           - satori-agent
           - satori-archiver
+          - satori-camera-simulator
           - satori-event-processor
+          - satori-storage-cli
 
     steps:
       - uses: actions/checkout@v7
+      - uses: DeterminateSystems/nix-installer-action@v23
 
-      - name: Build image
+      - name: Build package
+        run: nix build -L .#${{ matrix.package }}
+
+      - name: Build container image
         run: |
-          buildah build \
-            -f "${{ matrix.package }}/Containerfile" \
-            -t "${{ matrix.package }}:latest" \
-            .
-
-      - name: Export image to archive
-        run: |
-          set -eo pipefail
-
-          # See https://github.com/actions/runner-images/issues/10443
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-
-          skopeo copy \
-            "containers-storage:localhost/${{ matrix.package }}:latest" \
-            "docker-archive:/tmp/oci-image-${{ matrix.package }}.tar"
+          image="$(nix build -L .#${{ matrix.package }}-container-image --no-link --print-out-paths)"
+          cp "$image" "/tmp/oci-image-${{ matrix.package }}.tar.gz"
 
       - name: Upload image archive
         uses: actions/upload-artifact@v7
         with:
           name: oci-image-${{ matrix.package }}
-          path: /tmp/oci-image-${{ matrix.package }}.tar
+          path: /tmp/oci-image-${{ matrix.package }}.tar.gz
 
   integration-tests:
     name: Integration Tests
@@ -94,12 +94,18 @@ jobs:
       - integration-tests
     runs-on: ubuntu-latest
 
+    permissions:
+      actions: read # actions/download-artifact
+      packages: write # skopeo push to ghcr.io
+
     strategy:
       matrix:
         package:
           - satori-agent
           - satori-archiver
+          - satori-camera-simulator
           - satori-event-processor
+          - satori-storage-cli
 
     steps:
       - name: Download image archive
@@ -111,10 +117,7 @@ jobs:
         run: |
           set -eo pipefail
 
-          # See https://github.com/actions/runner-images/issues/10443
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-
-          local_cr="docker-archive:oci-image-${{ matrix.package }}.tar"
+          local_cr="docker-archive:oci-image-${{ matrix.package }}.tar.gz"
 
           # The container registry to push images to
           remote_cr="docker://ghcr.io/dannixon/${{ matrix.package }}"

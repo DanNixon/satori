@@ -3889,7 +3889,6 @@ dependencies = [
  "bytes",
  "clap",
  "futures",
- "git-version",
  "m3u8-rs",
  "metrics",
  "metrics-exporter-prometheus",
@@ -3916,7 +3915,6 @@ dependencies = [
  "axum",
  "bytes",
  "clap",
- "git-version",
  "metrics",
  "metrics-exporter-prometheus",
  "miette",
@@ -3937,7 +3935,6 @@ dependencies = [
  "bytes",
  "clap",
  "ffmpeg-next",
- "git-version",
  "image",
  "imageproc",
  "jiff 1.1.1",
@@ -3958,6 +3955,7 @@ dependencies = [
 name = "satori-common"
 version = "0.3.1"
 dependencies = [
+ "git-version",
  "jiff 1.1.1",
  "m3u8-rs",
  "miette",
@@ -3977,7 +3975,6 @@ version = "0.3.1"
 dependencies = [
  "axum",
  "clap",
- "git-version",
  "jiff 1.1.1",
  "m3u8-rs",
  "metrics",
@@ -4046,7 +4043,6 @@ dependencies = [
  "async-trait",
  "clap",
  "crossterm",
- "git-version",
  "jiff 1.1.1",
  "miette",
  "ratatui",

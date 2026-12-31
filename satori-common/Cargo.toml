@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+git-version.workspace = true
 jiff.workspace = true
 m3u8-rs.workspace = true
 miette.workspace = true

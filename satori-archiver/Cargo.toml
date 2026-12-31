@@ -8,7 +8,6 @@ edition.workspace = true
 axum.workspace = true
 bytes.workspace = true
 clap.workspace = true
-git-version.workspace = true
 metrics-exporter-prometheus.workspace = true
 metrics.workspace = true
 miette = { workspace = true, features = ["fancy"] }

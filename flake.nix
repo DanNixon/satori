@@ -3,32 +3,69 @@
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
   };
 
-  outputs = {nixpkgs, ...}: let
-    system = "x86_64-linux";
-    pkgs = import nixpkgs {inherit system;};
+  outputs = {
+    self,
+    nixpkgs,
+    ...
+  }: let
+    lib = nixpkgs.lib;
+
+    systems = [
+      "x86_64-linux"
+      "aarch64-linux"
+    ];
+    forAllSystems = f: lib.genAttrs systems (system: f system);
+
+    cargoToml = builtins.fromTOML (builtins.readFile ./Cargo.toml);
+    version = cargoToml.workspace.package.version;
+
+    gitRevision = self.shortRev or self.dirtyShortRev;
   in {
-    devShells.${system}.default = pkgs.mkShell {
-      buildInputs = with pkgs; [
-        # Rust toolchain
-        rustup
+    devShells = forAllSystems (system: let
+      pkgs = import nixpkgs {inherit system;};
+    in {
+      default = pkgs.mkShell {
+        buildInputs = with pkgs; [
+          # Rust toolchain
+          rustc
+          cargo
+          clippy
+          rustfmt
+          rust-analyzer
 
-        # Code formatting
-        treefmt
-        alejandra
-        mdl
-        typos
+          # Code formatting
+          treefmt
+          alejandra
+          mdl
+          typos
 
-        # Rust dependency linting
-        cargo-deny
+          # Rust dependency linting
+          cargo-deny
 
-        # FFmpeg build dependencies
-        pkg-config
-        ffmpeg
-        llvmPackages.libclang
-      ];
+          # Container image management
+          skopeo
 
-      # Required by bindgen when building ffmpeg-sys-next
-      LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
-    };
+          # Build dependencies
+          pkg-config
+          aws-lc
+          ffmpeg
+          llvmPackages.libclang
+        ];
+
+        # Required by bindgen when building ffmpeg-sys-next
+        LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
+      };
+    });
+
+    packages = forAllSystems (
+      system: let
+        pkgs = import nixpkgs {inherit system;};
+      in
+        import ./satori-agent {inherit pkgs version gitRevision;}
+        // import ./satori-archiver {inherit pkgs version gitRevision;}
+        // import ./satori-camera-simulator {inherit pkgs version gitRevision;}
+        // import ./satori-event-processor {inherit pkgs version gitRevision;}
+        // import ./satori-storage-cli {inherit pkgs version gitRevision;}
+    );
   };
 }
