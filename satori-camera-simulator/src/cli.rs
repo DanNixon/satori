@@ -147,7 +147,7 @@ pub struct Cli {
     pub stream_path: String,
 
     /// Custom text overlay drawn on the video
-    #[arg(long, env = "TEXT", default_value = "-")]
+    #[arg(long, env = "TEXT", default_value = "undefined")]
     pub text: String,
 }
 
@@ -194,7 +194,7 @@ mod tests {
         assert_eq!(cli.format, StreamFormat::Rtsp);
         assert_eq!(cli.fps, 15);
         assert_eq!(cli.stream_path, "live/stream");
-        assert_eq!(cli.text, "-");
+        assert_eq!(cli.text, "undefined");
         assert_eq!(cli.listen_address(), "127.0.0.1:8554".parse().unwrap());
     }
 
