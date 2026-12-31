@@ -29,6 +29,73 @@ struct SelectedStream {
     source_index: usize,
     parameters: codec::Parameters,
     time_base: Rational,
+    frame_rate: Rational,
+}
+
+/// Fills in missing packet timestamps and keeps DTS strictly increasing.
+///
+/// Some inputs (notably the first packet of an RTSP stream) carry neither PTS
+/// nor DTS, which libav's `genpts` flag cannot repair because it needs at
+/// least one timestamp to extrapolate from. Handing such a packet to the HLS
+/// muxer triggers a warning and breaks segment timing, so missing timestamps
+/// are derived from the previous packet and duplicate DTS values are bumped
+/// by one tick, mirroring what the `ffmpeg` CLI does.
+struct TimestampFixer {
+    last_dts: Option<i64>,
+    default_duration: i64,
+}
+
+impl TimestampFixer {
+    fn new(default_duration: i64) -> Self {
+        Self {
+            last_dts: None,
+            default_duration: default_duration.max(1),
+        }
+    }
+
+    fn fix(&mut self, packet: &mut Packet) {
+        let duration = if packet.duration() > 0 {
+            packet.duration()
+        } else {
+            self.default_duration
+        };
+
+        let mut dts = match (packet.pts(), packet.dts()) {
+            (_, Some(dts)) => dts,
+            (Some(pts), None) => pts,
+            (None, None) => match self.last_dts {
+                Some(last) => last + duration,
+                None => 0,
+            },
+        };
+
+        if let Some(last) = self.last_dts
+            && dts <= last
+        {
+            dts = last + 1;
+        }
+
+        let pts = packet.pts().unwrap_or(dts).max(dts);
+        packet.set_dts(Some(dts));
+        packet.set_pts(Some(pts));
+        self.last_dts = Some(dts);
+    }
+}
+
+/// Estimated duration of one packet in stream time-base ticks.
+fn default_duration_ticks(time_base: Rational, frame_rate: Rational) -> i64 {
+    if time_base.numerator() <= 0
+        || time_base.denominator() <= 0
+        || frame_rate.numerator() <= 0
+        || frame_rate.denominator() <= 0
+    {
+        return 1;
+    }
+
+    let ticks = i64::from(time_base.denominator()) * i64::from(frame_rate.denominator())
+        / (i64::from(time_base.numerator()) * i64::from(frame_rate.numerator()));
+
+    ticks.max(1)
 }
 
 /// Path of the playlist inside the video directory.
@@ -77,10 +144,20 @@ pub(crate) fn run(
     write_header(&mut output, config)?;
 
     let video_source_index = selected[0].source_index;
+    let mut timestamp_fixers: HashMap<usize, TimestampFixer> = selected
+        .iter()
+        .map(|stream| {
+            (
+                stream.source_index,
+                TimestampFixer::new(default_duration_ticks(stream.time_base, stream.frame_rate)),
+            )
+        })
+        .collect();
     let result = capture(
         &mut input,
         &mut output,
         &stream_map,
+        &mut timestamp_fixers,
         video_source_index,
         &snapshot_tx,
         &cancel,
@@ -107,6 +184,7 @@ fn select_streams(input: &Input) -> RecorderResult<Vec<SelectedStream>> {
         source_index: video.index(),
         parameters: video.parameters(),
         time_base: video.time_base(),
+        frame_rate: video.avg_frame_rate(),
     }];
 
     if let Some(audio) = input.streams().best(media::Type::Audio) {
@@ -114,6 +192,7 @@ fn select_streams(input: &Input) -> RecorderResult<Vec<SelectedStream>> {
             source_index: audio.index(),
             parameters: audio.parameters(),
             time_base: audio.time_base(),
+            frame_rate: audio.avg_frame_rate(),
         });
     }
 
@@ -275,6 +354,7 @@ fn capture(
     input: &mut Input,
     output: &mut Output,
     stream_map: &HashMap<usize, usize>,
+    timestamp_fixers: &mut HashMap<usize, TimestampFixer>,
     video_source_index: usize,
     snapshot_tx: &SyncSender<Packet>,
     cancel: &AtomicBool,
@@ -316,6 +396,10 @@ fn capture(
             skip_until_keyframe = !forward;
         }
 
+        if let Some(fixer) = timestamp_fixers.get_mut(&source_index) {
+            fixer.fix(&mut packet);
+        }
+
         // The muxer takes ownership of the packet it is given, so the decoder
         // needs its own reference before the packet is written.
         let decoded = forward.then(|| packet.clone());
@@ -353,5 +437,68 @@ fn classify_read_error(
         RecorderError::Stalled
     } else {
         RecorderError::Read(*error)
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    fn packet(pts: Option<i64>, dts: Option<i64>, duration: i64) -> Packet {
+        let mut packet = Packet::empty();
+        packet.set_pts(pts);
+        packet.set_dts(dts);
+        packet.set_duration(duration);
+        packet
+    }
+
+    #[test]
+    fn fills_missing_timestamps() {
+        let mut fixer = TimestampFixer::new(9000);
+        let mut first = packet(None, None, 0);
+        fixer.fix(&mut first);
+
+        assert_eq!((first.pts(), first.dts()), (Some(0), Some(0)));
+
+        let mut second = packet(None, None, 0);
+        fixer.fix(&mut second);
+
+        assert_eq!((second.pts(), second.dts()), (Some(9000), Some(9000)));
+    }
+
+    #[test]
+    fn bumps_duplicate_dts() {
+        let mut fixer = TimestampFixer::new(9000);
+        let mut first = packet(None, None, 0);
+        fixer.fix(&mut first);
+
+        let mut second = packet(Some(0), Some(0), 0);
+        fixer.fix(&mut second);
+
+        assert_eq!((second.pts(), second.dts()), (Some(1), Some(1)));
+    }
+
+    #[test]
+    fn preserves_valid_timestamps() {
+        let mut fixer = TimestampFixer::new(9000);
+        let mut first = packet(Some(0), Some(0), 0);
+        fixer.fix(&mut first);
+
+        let mut second = packet(Some(9000), Some(9000), 0);
+        fixer.fix(&mut second);
+
+        assert_eq!((second.pts(), second.dts()), (Some(9000), Some(9000)));
+    }
+
+    #[test]
+    fn estimates_default_duration_from_frame_rate() {
+        assert_eq!(
+            default_duration_ticks(Rational::new(1, 90000), Rational::new(10, 1)),
+            9000
+        );
+        assert_eq!(
+            default_duration_ticks(Rational::new(1, 90000), Rational::new(0, 0)),
+            1
+        );
     }
 }

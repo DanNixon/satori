@@ -7,7 +7,9 @@ use ffmpeg_next::{
     codec::decoder::Opened,
     codec::encoder::video as video_encoder,
     codec::packet::Packet,
+    color,
     error::EAGAIN,
+    ffi as sys,
     format::Pixel,
     frame,
     software::scaling::{self, Flags as ScaleFlags},
@@ -34,8 +36,16 @@ const POLL_INTERVAL: Duration = Duration::from_millis(100);
 /// Minimum interval between snapshot error log entries.
 const SNAPSHOT_ERROR_LOG_INTERVAL: Duration = Duration::from_secs(30);
 
-/// Decoder output geometry the snapshot pipeline is built for.
-type SourceFormat = (Pixel, u32, u32);
+/// The full-range pixel formats libav still uses for JPEG-style streams.
+fn is_full_range_format(format: Pixel) -> bool {
+    matches!(
+        format,
+        Pixel::YUVJ420P | Pixel::YUVJ422P | Pixel::YUVJ444P | Pixel::YUVJ440P | Pixel::YUVJ411P
+    )
+}
+
+/// Decoder output geometry and colour range the snapshot pipeline is built for.
+type SourceFormat = (Pixel, u32, u32, bool);
 
 /// Scaler and JPEG encoder for one decoder output geometry.
 struct SnapshotPipeline {
@@ -151,10 +161,14 @@ impl SnapshotWorker {
             return Ok(());
         }
 
+        let full_range = matches!(self.decoded.color_range(), color::Range::JPEG)
+            || (matches!(self.decoded.color_range(), color::Range::Unspecified)
+                && is_full_range_format(self.decoded.format()));
         let source = (
             self.decoded.format(),
             self.decoded.width(),
             self.decoded.height(),
+            full_range,
         );
 
         if self
@@ -194,7 +208,7 @@ impl SnapshotWorker {
 }
 
 fn build_pipeline(source: SourceFormat) -> RecorderResult<SnapshotPipeline> {
-    let (format, width, height) = source;
+    let (format, width, height, full_range) = source;
 
     let codec = codec::encoder::find_by_name("mjpeg")
         .ok_or(RecorderError::Encode(FfmpegError::EncoderNotFound))?;
@@ -205,24 +219,48 @@ fn build_pipeline(source: SourceFormat) -> RecorderResult<SnapshotPipeline> {
     let mut video = context.encoder().video().map_err(RecorderError::Encode)?;
     video.set_width(width);
     video.set_height(height);
-    video.set_format(Pixel::YUVJ420P);
+    // Use the modern YUV420P pixel format with an explicit full-range tag
+    // instead of the deprecated YUVJ420P, which swscale warns about.
+    video.set_format(Pixel::YUV420P);
+    video.set_color_range(color::Range::JPEG);
 
     let encoder = video
         .open_with(Dictionary::new())
         .map_err(RecorderError::Encode)?;
 
-    let scaler = scaling::Context::get(
+    let mut scaler = scaling::Context::get(
         format,
         width,
         height,
-        Pixel::YUVJ420P,
+        Pixel::YUV420P,
         width,
         height,
         ScaleFlags::FAST_BILINEAR,
     )
     .map_err(RecorderError::Encode)?;
 
-    let scaled = frame::Video::new(Pixel::YUVJ420P, width, height);
+    // Tell swscale the source range and convert into JPEG's full range, so
+    // the snapshot's contrast matches the camera image.
+    let result = unsafe {
+        let coefficients = sys::sws_getCoefficients(sys::SWS_CS_DEFAULT);
+
+        sys::sws_setColorspaceDetails(
+            scaler.as_mut_ptr(),
+            coefficients,
+            i32::from(full_range),
+            coefficients,
+            1,
+            0,
+            1 << 16,
+            1 << 16,
+        )
+    };
+    if result < 0 {
+        return Err(RecorderError::Encode(FfmpegError::from(result)));
+    }
+
+    let mut scaled = frame::Video::new(Pixel::YUV420P, width, height);
+    scaled.set_color_range(color::Range::JPEG);
 
     Ok(SnapshotPipeline {
         source,
