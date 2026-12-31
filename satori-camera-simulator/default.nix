@@ -17,7 +17,7 @@
 
     buildInputs = [
       pkgs.aws-lc
-      pkgs.ffmpeg
+      pkgs.ffmpeg-headless
     ];
 
     cargoBuildFlags = ["--package satori-camera-simulator"];

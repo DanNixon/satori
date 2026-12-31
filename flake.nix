@@ -48,7 +48,7 @@
           # Build dependencies
           pkg-config
           aws-lc
-          ffmpeg
+          ffmpeg-headless
           llvmPackages.libclang
         ];
 
