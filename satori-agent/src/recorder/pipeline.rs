@@ -259,6 +259,9 @@ fn write_header(output: &mut Output, config: &Config) -> RecorderResult<()> {
     options.set("hls_flags", "append_list+delete_segments");
     options.set("hls_segment_filename", &segment_filename.to_string_lossy());
     options.set("strftime", "1");
+    if let Some(avoid_negative_ts) = config.stream.avoid_negative_ts {
+        options.set("avoid_negative_ts", avoid_negative_ts.as_str());
+    }
 
     let _ = output
         .write_header_with(options)

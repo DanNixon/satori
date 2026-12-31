@@ -16,6 +16,7 @@ Per-camera options that libav accepts when opening the input can be set under `s
 url = "https://<HOST>/flv?port=1935&app=bcs&stream=channel0_main.bcs&user=<USER>&password=<PASS>"
 hls_segment_time = 6
 hls_retained_segment_count = 14400
+avoid_negative_ts = "make_zero"
 
 [stream.input_options]
 timeout = "5000000"

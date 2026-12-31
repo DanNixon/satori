@@ -71,6 +71,10 @@ low_delay = true
 # Defaults to false.
 strict_experimental = false
 
+# Optional. How to handle negative timestamps in the output: `auto`,
+# `disabled`, `make_non_negative` or `make_zero`. Defaults to libav's `auto`.
+avoid_negative_ts = "auto"
+
 # Optional. Options passed to libav when opening the input, such as `timeout`
 # or `rtsp_transport`. See `supported-cameras.md` for examples.
 # This table must come last so the keys above stay in the `[stream]` table.

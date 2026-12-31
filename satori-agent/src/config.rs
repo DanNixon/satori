@@ -123,6 +123,32 @@ pub(crate) struct StreamConfig {
     /// Allow experimental codec compliance when decoding for snapshots.
     #[serde(default)]
     pub(crate) strict_experimental: bool,
+
+    /// How to handle negative timestamps before muxing. Left to libav's
+    /// default (`auto`) when omitted.
+    #[serde(default)]
+    pub(crate) avoid_negative_ts: Option<AvoidNegativeTs>,
+}
+
+/// Accepted values for libav's `avoid_negative_ts` muxer option.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AvoidNegativeTs {
+    Auto,
+    Disabled,
+    MakeNonNegative,
+    MakeZero,
+}
+
+impl AvoidNegativeTs {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            AvoidNegativeTs::Auto => "auto",
+            AvoidNegativeTs::Disabled => "disabled",
+            AvoidNegativeTs::MakeNonNegative => "make_non_negative",
+            AvoidNegativeTs::MakeZero => "make_zero",
+        }
+    }
 }
 
 fn default_true() -> bool {
@@ -186,12 +212,17 @@ generate_pts = false
 discard_corrupt = false
 low_delay = false
 strict_experimental = true
+avoid_negative_ts = "make_zero"
 "#,
         )
         .unwrap();
 
         assert_eq!(config.max_reconnect_delay(), Duration::from_secs(120));
         assert_eq!(config.stall_timeout(), Duration::from_secs(90));
+        assert_eq!(
+            config.stream.avoid_negative_ts,
+            Some(AvoidNegativeTs::MakeZero)
+        );
         assert_eq!(
             config.stream.input_options.get("timeout").unwrap(),
             "5000000"
@@ -214,6 +245,7 @@ strict_experimental = true
         assert!(config.stream.discard_corrupt);
         assert!(config.stream.low_delay);
         assert!(!config.stream.strict_experimental);
+        assert_eq!(config.stream.avoid_negative_ts, None);
     }
 
     #[test]
