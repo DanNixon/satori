@@ -1,0 +1,11 @@
+# ctlptl cluster definition for the external services required by development and the tests.
+apiVersion: ctlptl.dev/v1alpha1
+kind: Cluster
+name: kind-satori-dev
+product: kind
+kindV1Alpha4Cluster:
+  nodes:
+    - role: control-plane
+      extraPortMappings:
+        - containerPort: 30900
+          hostPort: 3900

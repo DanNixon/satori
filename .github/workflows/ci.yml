@@ -33,6 +33,11 @@ jobs:
       - name: Build
         run: nix develop --command cargo build --all-targets
 
+      - name: Start test dependencies
+        run: |
+          nix develop --command ctlptl apply -f dev-dependencies/ctlptl.yaml
+          nix develop --command tilt ci -f dev-dependencies/Tiltfile
+
       - name: Tests
         run: nix develop --command cargo test
 
@@ -83,8 +88,13 @@ jobs:
       - uses: actions/checkout@v7
       - uses: DeterminateSystems/nix-installer-action@v23
 
+      - name: Start test dependencies
+        run: |
+          nix develop --command ctlptl apply -f dev-dependencies/ctlptl.yaml
+          nix develop --command tilt ci -f dev-dependencies/Tiltfile
+
       - name: Integration tests
-        run: nix develop --command cargo test integration_tests -- --ignored --test-threads=1
+        run: nix develop --command cargo test -p satori-integration-tests integration_tests -- --ignored --test-threads=1
 
   publish-container-images:
     name: Publish Container Images

@@ -16,6 +16,7 @@ All dependencies specified in the workspace `Cargo.toml`.
 
 The project uses Nix (`.envrc` runs `use flake` via direnv).
 The dev shell provides the Rust toolchain, formatters, tools and dependencies.
+The test dependencies are run with ctlptl and Tilt (the dev shell provides `tilt`, `ctlptl`, `kind` and `kubectl`), and need a running Docker daemon.
 
 ## Commands
 
@@ -29,7 +30,7 @@ All Rust commands are run from the workspace root.
 | Format check (CI gate) | `treefmt --fail-on-change` |
 | Dependency policy | `cargo deny check` |
 | Unit tests | `cargo test` |
-| Integration tests | `cargo test integration_tests -- --ignored --test-threads=1` |
+| Integration tests | `cargo test -p satori-integration-tests integration_tests -- --ignored --test-threads=1` |
 | Single crate tests | `cargo test -p <crate>` |
 
 CI job order (must all pass): treefmt check → cargo-deny → clippy `-D warnings` → build → `cargo test` → container images → integration tests.
@@ -56,19 +57,30 @@ The `satori-integration-tests` crate holds end-to-end tests under `src/integrati
 
 Gotchas that will cost you time:
 
-- **`cargo test` requires podman.** The `satori-storage` provider tests start a Garage (S3-compatible) container in a `#[ctor]` at test-binary startup (`satori-storage/src/provider/test/mod.rs`, image `docker.io/dxflrs/garage:v2.4.1`). Without podman installed, the whole `satori-storage` test binary panics before any test runs. This is why CI runs on ubuntu-latest (podman preinstalled).
-- **Integration tests are `#[ignore]`d** and must be run explicitly with `-- --ignored`. They bind fixed ports (`8000`, `8001`, `9090`, `9091`) and share one Garage instance, hence CI's `--test-threads=1`.
-- **Integration tests launch release builds implicitly.** `CargoBinaryRunner` (`satori-testing-utils/src/cargo.rs`) runs `cargo run --bin <name> --release` for each component under test, so the first run compiles in release mode (slow). Binaries are stopped with SIGINT on drop.
-- **`unused_crate_dependencies = "deny"` is set in every crate.** If you remove the last use of a dependency you must also remove it from that crate's `Cargo.toml`, or compilation fails. Same in reverse: adding a dependency to `Cargo.toml` but not using it fails the build.
+- **`cargo test` requires the test dependencies to be running.**
+  Start them with `ctlptl apply -f dev-dependencies/ctlptl.yaml` (creates kind cluster `kind-satori-dev` and maps host port `3900`) and `tilt ci -f dev-dependencies/Tiltfile` (or `tilt up -f dev-dependencies/Tiltfile`, which deploys Garage on `localhost:3900`).
+  The `satori-storage` provider tests connect to that Garage instance via the `satori_testing_utils::garage` helpers (`satori-testing-utils/src/garage.rs`); without it the S3 tests fail immediately when connecting to `localhost:3900`.
+  Add future test dependencies as resources in `dev-dependencies/Tiltfile`.
+  Tear down with `ctlptl delete -f dev-dependencies/ctlptl.yaml`.
+- **Integration tests are `#[ignore]`d** and must be run explicitly with `-- --ignored`.
+  They bind fixed ports (`8000`, `8001`, `9090`, `9091`) and share one Garage instance, hence CI's `--test-threads=1`.
+- **Integration tests launch release builds implicitly.**
+  `CargoBinaryRunner` (`satori-testing-utils/src/cargo.rs`) runs `cargo run --bin <name> --release` for each component under test, so the first run compiles in release mode (slow).
+  Binaries are stopped with SIGINT on drop.
+- **`unused_crate_dependencies = "deny"` is set in every crate.**
+  If you remove the last use of a dependency you must also remove it from that crate's `Cargo.toml`, or compilation fails.
+  Same in reverse: adding a dependency to `Cargo.toml` but not using it fails the build.
 - Storage provider tests run the same test bodies against three backends (`memory:///`, `file://`, `s3://`) via the `all_storage_tests!` macro; when adding a provider test, add the name to that macro list rather than writing a new test.
-- `satori-storage` S3 tests manipulate env vars with `temp_env::with_vars` (`AWS_ENDPOINT`, `AWS_ALLOW_HTTP`, `AWS_REGION`, ...); `GarageDriver::set_credential_env_vars` sets process-global env vars, which is safe only because tests using it run serially in dedicated binaries.
+- `satori-storage` S3 tests manipulate env vars with `temp_env::with_vars` (`AWS_ENDPOINT`, `AWS_ALLOW_HTTP`, `AWS_REGION`, ...); `satori_testing_utils::garage::set_credential_env_vars` sets process-global env vars, which is safe only because tests using it run serially in dedicated binaries.
 
 Test helpers live in `satori-testing-utils`:
 
 - `DummyHlsServer` — serves a synthetic HLS playlist + dummy `.ts` segments on a random port in 8000-8999; stands in for a camera's agent.
 - `DummyStreamParams::new(start_time, segment_duration, count)` for historical streams, `new_ending_now(...)` for live-ish streams.
-- `GarageDriver` / `PodmanDriver` — S3 test backend.
+- `satori_testing_utils::garage` — S3 test backend helpers for storage unit tests and integration tests (connects to the Garage started by `dev-dependencies/Tiltfile`).
 - `CargoBinaryRunner`, `wait_for_url`.
+
+The `dev-dependencies/` directory contains the cluster definition, `Tiltfile` and README for the external services required by the tests.
 
 ## Workspace layout
 
