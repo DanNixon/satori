@@ -26,6 +26,9 @@
     in {
       default = pkgs.mkShell {
         buildInputs = with pkgs; [
+          # Build tooling
+          just
+
           # Rust toolchain
           rustc
           cargo
@@ -34,7 +37,6 @@
           rust-analyzer
 
           # Code formatting
-          treefmt
           alejandra
           mdl
           typos

@@ -1,0 +1,9 @@
+start:
+    ctlptl apply -f ctlptl.yaml
+    tilt ci -f Tiltfile
+
+stop:
+    ctlptl delete -f ctlptl.yaml
+
+status:
+    kubectl get --all-namespaces pod

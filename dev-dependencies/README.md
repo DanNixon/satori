@@ -9,22 +9,17 @@ More services can be added to the `Tiltfile` as needed.
 
 - `ctlptl.yaml` — defines the `kind` cluster (`kind-satori-dev`) and maps host ports into the cluster.
 - `Tiltfile` — deploys Garage into the cluster (exposed on `localhost:3900`).
+- `Justfile` — `start`, `stop` and `status` recipes for the cluster and Tilt deployment.
 
 ## Usage
 
 The Nix dev shell provides `ctlptl`, `kind`, `kubectl` and `tilt`.
 A running Docker daemon is required by `kind`.
 
-Create the cluster once:
+Create the cluster and deploy the dependencies once (from the repository root):
 
 ```bash
-ctlptl apply -f dev-dependencies/ctlptl.yaml
-```
-
-Deploy the dependencies with Tilt (`tilt ci` deploys and exits once ready, or `tilt up` stays running with the Tilt UI):
-
-```bash
-tilt ci -f dev-dependencies/Tiltfile
+just -f dev-dependencies/Justfile start
 ```
 
 Then run the tests from the repository root:
@@ -36,7 +31,7 @@ cargo test
 Tear down the cluster when finished:
 
 ```bash
-ctlptl delete -f dev-dependencies/ctlptl.yaml
+just -f dev-dependencies/Justfile stop
 ```
 
 ## Notes
