@@ -58,7 +58,7 @@ The `satori-integration-tests` crate holds end-to-end tests under `src/integrati
 Gotchas that will cost you time:
 
 - **`cargo test` requires podman.** The `satori-storage` provider tests start a Garage (S3-compatible) container in a `#[ctor]` at test-binary startup (`satori-storage/src/provider/test/mod.rs`, image `docker.io/dxflrs/garage:v2.4.1`). Without podman installed, the whole `satori-storage` test binary panics before any test runs. This is why CI runs on ubuntu-latest (podman preinstalled).
-- **Integration tests are `#[ignore]`d** and must be run explicitly with `-- --ignored`. They use Tilt and ctlptl: `ctlptl apply -f ctlptl.yaml` creates a kind cluster (`kind-satori-integration-tests`) with a local registry on `localhost:5005`, then each test starts `tilt up` against the root `Tiltfile` with a per-test namespace and configuration directory. Tilt builds the component images with Nix, pushes them to the local registry, deploys the components and port-forwards fixed host ports (`8000` event processor, `8001` archiver, `3900` Garage), hence CI's `--test-threads=1`. Tearing down each test deletes its namespace.
+- **Integration tests are `#[ignore]`d** and must be run explicitly with `-- --ignored`. They use Tilt and ctlptl: `ctlptl apply -f satori-integration-tests/ctlptl.yaml` creates a kind cluster (`kind-satori-integration-tests`) with a local registry on `localhost:5005`, then each test starts `tilt up` against `satori-integration-tests/Tiltfile` with a per-test namespace and configuration directory. Tilt builds the component images with Nix, pushes them to the local registry, deploys the components and port-forwards fixed host ports (`8000` event processor, `8001` archiver, `3900` Garage), hence CI's `--test-threads=1`. Tearing down each test deletes its namespace.
 - **The first integration test run is slow.** Tilt builds release container images with `nix build .#<component>-container-image` (and `skopeo copy`s them to the local registry); subsequent runs reuse the Nix build cache. The test side of the contract lives in `satori-testing-utils/src/tilt.rs`.
 - **`unused_crate_dependencies = "deny"` is set in every crate.** If you remove the last use of a dependency you must also remove it from that crate's `Cargo.toml`, or compilation fails. Same in reverse: adding a dependency to `Cargo.toml` but not using it fails the build.
 - Storage provider tests run the same test bodies against three backends (`memory:///`, `file://`, `s3://`) via the `all_storage_tests!` macro; when adding a provider test, add the name to that macro list rather than writing a new test.
@@ -85,7 +85,7 @@ Test helpers live in `satori-testing-utils`:
 | `satori-testing-utils` | lib | Test harness (above) |
 | `satori-integration-tests` | lib (tests only) | End-to-end tests |
 
-The root `Tiltfile` and `ctlptl.yaml` define the integration test cluster and deployment.
+The `Tiltfile` and `ctlptl.yaml` under `satori-integration-tests/` define the integration test cluster and deployment.
 
 ## Architecture and data flow
 

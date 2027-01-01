@@ -3,6 +3,7 @@
 # The tests create the cluster with ctlptl (see ctlptl.yaml), write the
 # component configuration into SATORI_TEST_DIR and then run Tilt with:
 #
+#   SATORI_WORKSPACE_ROOT=<workspace root>
 #   SATORI_TEST_DIR=<dir>
 #   SATORI_TEST_NAMESPACE=<namespace>
 #   SATORI_TEST_USE_S3=0|1
@@ -13,6 +14,10 @@
 # See satori-testing-utils/src/tilt.rs for the test side of this contract.
 
 allow_k8s_contexts('kind-satori-integration-tests')
+
+workspace_root = os.getenv('SATORI_WORKSPACE_ROOT')
+if not workspace_root:
+    fail('SATORI_WORKSPACE_ROOT is not set')
 
 test_dir = os.getenv('SATORI_TEST_DIR')
 if not test_dir:
@@ -36,29 +41,29 @@ disable_snapshots()
 # registry created by ctlptl.
 custom_build(
     'satori-archiver',
-    'set -eu; image="$(nix build --no-link --print-out-paths .#satori-archiver-container-image)"; skopeo copy --dest-tls-verify=false "docker-archive:$image" "docker://$EXPECTED_REF"',
+    'set -eu; image="$(nix build --no-link --print-out-paths "$SATORI_WORKSPACE_ROOT#satori-archiver-container-image")"; skopeo copy --dest-tls-verify=false "docker-archive:$image" "docker://$EXPECTED_REF"',
     deps=[
-        'Cargo.toml',
-        'Cargo.lock',
-        'flake.nix',
-        'flake.lock',
-        'satori-archiver',
-        'satori-common',
-        'satori-storage',
+        os.path.join(workspace_root, 'Cargo.toml'),
+        os.path.join(workspace_root, 'Cargo.lock'),
+        os.path.join(workspace_root, 'flake.nix'),
+        os.path.join(workspace_root, 'flake.lock'),
+        os.path.join(workspace_root, 'satori-archiver'),
+        os.path.join(workspace_root, 'satori-common'),
+        os.path.join(workspace_root, 'satori-storage'),
     ],
     skips_local_docker=True,
 )
 
 custom_build(
     'satori-event-processor',
-    'set -eu; image="$(nix build --no-link --print-out-paths .#satori-event-processor-container-image)"; skopeo copy --dest-tls-verify=false "docker-archive:$image" "docker://$EXPECTED_REF"',
+    'set -eu; image="$(nix build --no-link --print-out-paths "$SATORI_WORKSPACE_ROOT#satori-event-processor-container-image")"; skopeo copy --dest-tls-verify=false "docker-archive:$image" "docker://$EXPECTED_REF"',
     deps=[
-        'Cargo.toml',
-        'Cargo.lock',
-        'flake.nix',
-        'flake.lock',
-        'satori-common',
-        'satori-event-processor',
+        os.path.join(workspace_root, 'Cargo.toml'),
+        os.path.join(workspace_root, 'Cargo.lock'),
+        os.path.join(workspace_root, 'flake.nix'),
+        os.path.join(workspace_root, 'flake.lock'),
+        os.path.join(workspace_root, 'satori-common'),
+        os.path.join(workspace_root, 'satori-event-processor'),
     ],
     skips_local_docker=True,
 )

@@ -299,11 +299,12 @@ struct TiltProcess {
 
 impl TiltProcess {
     async fn start(root: &Path, run_dir: &TempDir, namespace: &str, use_s3: bool) -> Self {
+        let integration_tests_dir = root.join("satori-integration-tests");
         let mut cmd = Command::new("tilt");
-        cmd.current_dir(root)
+        cmd.current_dir(&integration_tests_dir)
             .arg("up")
             .arg("--file")
-            .arg(root.join("Tiltfile"))
+            .arg(integration_tests_dir.join("Tiltfile"))
             .arg("--context")
             .arg(KUBE_CONTEXT)
             .arg("--namespace")
@@ -311,6 +312,7 @@ impl TiltProcess {
             .arg("--port")
             .arg((rand::random::<u16>() % 10000 + 20000).to_string())
             .arg("--stream")
+            .env("SATORI_WORKSPACE_ROOT", root)
             .env("SATORI_TEST_DIR", run_dir.path())
             .env("SATORI_TEST_NAMESPACE", namespace)
             .env("SATORI_TEST_USE_S3", if use_s3 { "1" } else { "0" })
@@ -455,9 +457,11 @@ api_bind_addr = "[::]:3900"
 }
 
 async fn ensure_cluster(root: &Path) {
+    let integration_tests_dir = root.join("satori-integration-tests");
     let mut cmd = Command::new("ctlptl");
-    cmd.current_dir(root);
-    cmd.args(["apply", "-f"]).arg(root.join("ctlptl.yaml"));
+    cmd.current_dir(&integration_tests_dir);
+    cmd.args(["apply", "-f"])
+        .arg(integration_tests_dir.join("ctlptl.yaml"));
     let output = run_command(cmd).await;
     debug!("ctlptl apply: {output}");
 }
