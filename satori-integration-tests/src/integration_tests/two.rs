@@ -1,4 +1,4 @@
-use satori_testing_utils::{DummyHlsServer, DummyStreamParams, GarageDriver};
+use satori_testing_utils::{DummyHlsServer, DummyStreamParams, garage};
 use std::{
     fs::File,
     io::{Read, Write},
@@ -9,10 +9,9 @@ use tempfile::NamedTempFile;
 #[tokio::test]
 #[ignore]
 async fn two() {
-    let garage = GarageDriver::default();
-    garage.wait_for_ready().await;
-    garage.set_credential_env_vars();
-    let s3_bucket = garage.create_bucket("satori").await;
+    garage::set_credential_env_vars();
+    let bucket = format!("satori-two-{:08x}", rand::random::<u32>());
+    let s3_bucket = garage::create_bucket(&bucket).await;
 
     let mut stream_1 = DummyHlsServer::new(
         "stream 1".to_string(),
@@ -23,11 +22,14 @@ async fn two() {
     let event_processor_state_store = tempfile::tempdir().unwrap();
 
     let archiver_config_file = {
-        let contents = indoc::indoc!(
-            r#"
-            url = "s3://satori/"
-            encryption_key = [241, 82, 51, 229, 138, 74, 52, 87, 107, 37, 119, 249, 154, 52, 31, 64, 7, 107, 210, 255, 31, 171, 98, 129, 70, 163, 132, 168, 166, 75, 18, 88]
-            "#
+        let contents = format!(
+            indoc::indoc!(
+                r#"
+                url = "s3://{bucket}/"
+                encryption_key = [241, 82, 51, 229, 138, 74, 52, 87, 107, 37, 119, 249, 154, 52, 31, 64, 7, 107, 210, 255, 31, 171, 98, 129, 70, 163, 132, 168, 166, 75, 18, 88]
+                "#
+            ),
+            bucket = bucket
         );
 
         let file = NamedTempFile::new().unwrap();
@@ -46,18 +48,18 @@ async fn two() {
             "127.0.0.1:9091".to_string(),
         ],
         vec![
-            ("AWS_ENDPOINT".to_string(), garage.endpoint()),
+            ("AWS_ENDPOINT".to_string(), garage::endpoint()),
             ("AWS_ALLOW_HTTP".to_string(), "true".to_string()),
-            ("AWS_ACCESS_KEY_ID".to_string(), garage.key_id().to_string()),
+            (
+                "AWS_ACCESS_KEY_ID".to_string(),
+                garage::ACCESS_KEY.to_string(),
+            ),
             (
                 "AWS_SECRET_ACCESS_KEY".to_string(),
-                garage.secret_key().to_string(),
+                garage::SECRET_KEY.to_string(),
             ),
-            ("AWS_REGION".to_string(), garage.region().to_string()),
-            (
-                "AWS_DEFAULT_REGION".to_string(),
-                garage.region().to_string(),
-            ),
+            ("AWS_REGION".to_string(), garage::REGION.to_string()),
+            ("AWS_DEFAULT_REGION".to_string(), garage::REGION.to_string()),
         ],
     );
 

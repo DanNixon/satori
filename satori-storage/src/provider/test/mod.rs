@@ -88,25 +88,11 @@ mod local {
 
 mod s3 {
     use rand::RngExt;
-    use satori_testing_utils::GarageDriver;
-    use std::sync::Arc;
-    use tokio::sync::Mutex;
-
-    lazy_static::lazy_static! {
-        static ref GARAGE: Arc<Mutex<Option<GarageDriver>>> = Arc::new(Mutex::new(None));
-    }
+    use satori_testing_utils::garage;
 
     #[ctor::ctor(unsafe)]
     fn init_garage() {
-        let garage = GarageDriver::default();
-        garage.set_credential_env_vars();
-        GARAGE.try_lock().unwrap().replace(garage);
-    }
-
-    #[dtor::dtor(unsafe)]
-    fn cleanup_garage() {
-        let garage = GARAGE.try_lock().unwrap().take().unwrap();
-        drop(garage);
+        garage::set_credential_env_vars();
     }
 
     fn generate_random_bucket_name() -> String {
@@ -121,28 +107,23 @@ mod s3 {
     }
 
     mod encryption_hpke {
-        use super::GARAGE;
+        use super::garage;
 
         macro_rules! test {
             ( $test:ident ) => {
                 #[tokio::test]
                 async fn $test() {
-                    let garage = GARAGE.lock().await;
-                    let garage = garage.as_ref().unwrap();
-
-                    garage.wait_for_ready().await;
-
                     let bucket = super::generate_random_bucket_name();
-                    garage.create_bucket(&bucket).await;
+                    garage::create_bucket(&bucket).await;
 
                     let storage_url = format!("s3://{}/", bucket);
 
                     let provider = temp_env::with_vars(
                         [
-                            ("AWS_ENDPOINT", Some(garage.endpoint())),
+                            ("AWS_ENDPOINT", Some(garage::endpoint())),
                             ("AWS_ALLOW_HTTP", Some("true".to_string())),
-                            ("AWS_REGION", Some(garage.region().to_string())),
-                            ("AWS_DEFAULT_REGION", Some(garage.region().to_string())),
+                            ("AWS_REGION", Some(garage::REGION.to_string())),
+                            ("AWS_DEFAULT_REGION", Some(garage::REGION.to_string())),
                         ],
                         || {
                             crate::Provider::new(

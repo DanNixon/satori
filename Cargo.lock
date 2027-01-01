@@ -1024,16 +1024,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dtor"
-version = "1.0.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "32897cd56adfc21ae7e4d63c7dcd004bf6b0ca7817c9eb2c2ea36850f3fc9a3d"
-dependencies = [
- "link-section",
- "linktime-proc-macro",
-]
-
-[[package]]
 name = "dunce"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4000,6 +3990,7 @@ version = "0.3.1"
 dependencies = [
  "ctor",
  "indoc",
+ "rand 0.10.5",
  "reqwest 0.12.28",
  "satori-storage",
  "satori-testing-utils",
@@ -4018,10 +4009,8 @@ dependencies = [
  "bytes",
  "ciborium",
  "ctor",
- "dtor",
  "futures",
  "hybrid-array",
- "lazy_static",
  "object_store",
  "rand 0.10.5",
  "satori-common",
@@ -4067,7 +4056,6 @@ dependencies = [
  "reqwest 0.12.28",
  "rust-s3",
  "satori-common",
- "tempfile",
  "thiserror 2.0.27",
  "tokio",
  "tracing",
