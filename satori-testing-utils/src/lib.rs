@@ -1,13 +1,11 @@
-mod cargo;
-mod dummy_hls_server;
+mod dummy_stream;
 mod garage;
 mod network;
 mod podman;
 mod tilt;
 
 pub use self::{
-    cargo::CargoBinaryRunner,
-    dummy_hls_server::{DummyHlsServer, DummyStreamParams},
+    dummy_stream::DummyStreamParams,
     garage::GarageDriver,
     network::{WaitForUrlError, wait_for_url},
     podman::PodmanDriver,

@@ -16,6 +16,7 @@ All dependencies specified in the workspace `Cargo.toml`.
 
 The project uses Nix (`.envrc` runs `use flake` via direnv).
 The dev shell provides the Rust toolchain, formatters, tools and dependencies.
+The integration tests also need a running Docker daemon (used by `ctlptl`/`kind`); the dev shell provides `tilt`, `ctlptl`, `kind`, `kubectl`, `docker-client` and `skopeo`.
 
 ## Commands
 
@@ -57,18 +58,18 @@ The `satori-integration-tests` crate holds end-to-end tests under `src/integrati
 Gotchas that will cost you time:
 
 - **`cargo test` requires podman.** The `satori-storage` provider tests start a Garage (S3-compatible) container in a `#[ctor]` at test-binary startup (`satori-storage/src/provider/test/mod.rs`, image `docker.io/dxflrs/garage:v2.4.1`). Without podman installed, the whole `satori-storage` test binary panics before any test runs. This is why CI runs on ubuntu-latest (podman preinstalled).
-- **Integration tests are `#[ignore]`d** and must be run explicitly with `-- --ignored`. They bind fixed ports (`8000`, `8001`, `9090`, `9091`) and share one Garage instance, hence CI's `--test-threads=1`.
-- **Integration tests launch release builds implicitly.** `CargoBinaryRunner` (`satori-testing-utils/src/cargo.rs`) runs `cargo run --bin <name> --release` for each component under test, so the first run compiles in release mode (slow). Binaries are stopped with SIGINT on drop.
+- **Integration tests are `#[ignore]`d** and must be run explicitly with `-- --ignored`. They use Tilt and ctlptl: `ctlptl apply -f ctlptl.yaml` creates a kind cluster (`kind-satori-integration-tests`) with a local registry on `localhost:5005`, then each test starts `tilt up` against the root `Tiltfile` with a per-test namespace and configuration directory. Tilt builds the component images with Nix, pushes them to the local registry, deploys the components and port-forwards fixed host ports (`8000` event processor, `8001` archiver, `3900` Garage), hence CI's `--test-threads=1`. Tearing down each test deletes its namespace.
+- **The first integration test run is slow.** Tilt builds release container images with `nix build .#<component>-container-image` (and `skopeo copy`s them to the local registry); subsequent runs reuse the Nix build cache. The test side of the contract lives in `satori-testing-utils/src/tilt.rs`.
 - **`unused_crate_dependencies = "deny"` is set in every crate.** If you remove the last use of a dependency you must also remove it from that crate's `Cargo.toml`, or compilation fails. Same in reverse: adding a dependency to `Cargo.toml` but not using it fails the build.
 - Storage provider tests run the same test bodies against three backends (`memory:///`, `file://`, `s3://`) via the `all_storage_tests!` macro; when adding a provider test, add the name to that macro list rather than writing a new test.
 - `satori-storage` S3 tests manipulate env vars with `temp_env::with_vars` (`AWS_ENDPOINT`, `AWS_ALLOW_HTTP`, `AWS_REGION`, ...); `GarageDriver::set_credential_env_vars` sets process-global env vars, which is safe only because tests using it run serially in dedicated binaries.
 
 Test helpers live in `satori-testing-utils`:
 
-- `DummyHlsServer` — serves a synthetic HLS playlist + dummy `.ts` segments on a random port in 8000-8999; stands in for a camera's agent.
-- `DummyStreamParams::new(start_time, segment_duration, count)` for historical streams, `new_ending_now(...)` for live-ish streams.
-- `GarageDriver` / `PodmanDriver` — S3 test backend.
-- `CargoBinaryRunner`, `wait_for_url`.
+- `DummyStreamParams::new(start_time, segment_duration, count)` for historical streams, `new_ending_now(...)` for live-ish streams; the test harness turns each stream into a startup script for an in-cluster dummy HLS server (live streams keep the playlist at the current time).
+- `TestEnvironment` / `TestEnvironmentBuilder` — orchestrates the Tilt deployment for a test, waits for components to become ready, provides helpers to inspect event processor state and archiver storage, and creates the S3 bucket.
+- `GarageDriver` / `PodmanDriver` — S3 test backend for storage unit tests.
+- `wait_for_url`.
 
 ## Workspace layout
 
@@ -83,6 +84,8 @@ Test helpers live in `satori-testing-utils`:
 | `satori-camera-simulator` | bin | Synthetic RTSP/RTMP camera for testing (renders current time via ffmpeg/x264/x265 + xiu) |
 | `satori-testing-utils` | lib | Test harness (above) |
 | `satori-integration-tests` | lib (tests only) | End-to-end tests |
+
+The root `Tiltfile` and `ctlptl.yaml` define the integration test cluster and deployment.
 
 ## Architecture and data flow
 
