@@ -18,6 +18,7 @@ pub struct DummyStreamParams {
     start_time: Timestamp,
     segment_duration: Duration,
     segment_count: usize,
+    live: bool,
 }
 
 impl DummyStreamParams {
@@ -26,6 +27,7 @@ impl DummyStreamParams {
             start_time: start_time.parse().unwrap(),
             segment_duration,
             segment_count,
+            live: false,
         }
     }
 
@@ -37,7 +39,20 @@ impl DummyStreamParams {
             start_time,
             segment_duration,
             segment_count,
+            live: true,
         }
+    }
+
+    pub fn is_live(&self) -> bool {
+        self.live
+    }
+
+    pub fn segment_duration(&self) -> Duration {
+        self.segment_duration
+    }
+
+    pub fn segment_count(&self) -> usize {
+        self.segment_count
     }
 
     /// Render the stream as an HLS media playlist.

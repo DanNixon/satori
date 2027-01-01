@@ -96,8 +96,11 @@ impl TestEnvironmentBuilder {
         let streams_dir = run_dir.path().join("streams");
         std::fs::create_dir_all(&streams_dir).expect("streams directory should be created");
         for (name, params) in &self.streams {
-            std::fs::write(streams_dir.join(format!("{name}.m3u8")), params.playlist())
-                .expect("stream playlist should be written");
+            std::fs::write(
+                streams_dir.join(format!("{name}.sh")),
+                stream_script(params),
+            )
+            .expect("stream script should be written");
         }
 
         ensure_cluster(&root).await;
@@ -121,10 +124,44 @@ impl TestEnvironmentBuilder {
             wait_for_deployment(&namespace, &format!("dummy-hls-{name}"), STARTUP_TIMEOUT).await;
         }
 
+        // Port-forwards bypass the Kubernetes Service load balancing, make sure
+        // the in-cluster service connections used by the components work
+        // before the test starts triggering events.
+        wait_for_service_connectivity(
+            &namespace,
+            "satori-event-processor",
+            "satori-archiver",
+            8000,
+            STARTUP_TIMEOUT,
+        )
+        .await;
+
+        for (name, _) in &self.streams {
+            let stream_host = format!("dummy-hls-{name}");
+            for source in ["satori-event-processor", "satori-archiver"] {
+                wait_for_service_connectivity(
+                    &namespace,
+                    source,
+                    &stream_host,
+                    8000,
+                    STARTUP_TIMEOUT,
+                )
+                .await;
+            }
+        }
+
         let bucket = if self.use_s3 {
             wait_for_url(GARAGE_ENDPOINT, STARTUP_TIMEOUT)
                 .await
                 .expect("Garage should be running");
+            wait_for_service_connectivity(
+                &namespace,
+                "satori-archiver",
+                "garage",
+                3900,
+                STARTUP_TIMEOUT,
+            )
+            .await;
             Some(create_bucket(GARAGE_ENDPOINT, STARTUP_TIMEOUT).await)
         } else {
             None
@@ -332,6 +369,69 @@ fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
+/// Startup script for the in-cluster dummy HLS server.
+fn stream_script(params: &DummyStreamParams) -> String {
+    if params.is_live() {
+        let duration = params.segment_duration().as_secs();
+        let count = params.segment_count();
+
+        let script = r##"#!/bin/sh
+set -eu
+mkdir -p /www
+duration=@DURATION@
+count=@COUNT@
+while true; do
+  now="$(date -u +%s)"
+  start="$((now - duration * count))"
+  i=0
+  {
+    echo '#EXTM3U'
+    echo '#EXT-X-VERSION:4'
+    echo "#EXT-X-TARGETDURATION:$((duration * count))"
+    while [ "$i" -lt "$count" ]; do
+      t="$((start + duration * i))"
+      name="$(date -u -d "@$t" +%Y-%m-%dT%H_%M_%S+0000.ts)"
+      echo "#EXTINF:$duration.000,"
+      echo "$name"
+      if [ ! -f "/www/$name" ]; then
+        printf 'Dummy MPEG-TS segment\n' > "/www/$name"
+      fi
+      i="$((i + 1))"
+    done
+  } > /www/stream.m3u8.tmp
+  mv /www/stream.m3u8.tmp /www/stream.m3u8
+  sleep 1
+done &
+exec httpd -f -p 8000 -h /www
+"##;
+
+        return script
+            .replace("@DURATION@", &duration.to_string())
+            .replace("@COUNT@", &count.to_string());
+    }
+
+    let playlist = params.playlist();
+    let segments = playlist
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'));
+
+    let mut script =
+        String::from("#!/bin/sh\nset -eu\nmkdir -p /www\ncat > /www/stream.m3u8 <<'STREAM_EOF'\n");
+    script.push_str(&playlist);
+    if !playlist.ends_with('\n') {
+        script.push('\n');
+    }
+    script.push_str("STREAM_EOF\n");
+    for segment in segments {
+        script.push_str(&format!(
+            "printf 'Dummy MPEG-TS segment\\n' > '/www/{segment}'\n"
+        ));
+    }
+    script.push_str("exec httpd -f -p 8000 -h /www\n");
+    script
+}
+
 fn garage_config() -> String {
     let rpc_secret: String = (0..32)
         .map(|_| format!("{:02x}", rand::random::<u8>()))
@@ -395,6 +495,44 @@ async fn create_bucket(endpoint: &str, timeout: Duration) -> Box<Bucket> {
                 sleep(Duration::from_secs(1)).await;
             }
         }
+    }
+}
+
+async fn wait_for_service_connectivity(
+    namespace: &str,
+    source_deployment: &str,
+    target_host: &str,
+    target_port: u16,
+    timeout: Duration,
+) {
+    let start = Instant::now();
+    let command = format!("echo > /dev/tcp/{target_host}/{target_port}");
+
+    loop {
+        if start.elapsed() > timeout {
+            panic!("timed out connecting from {source_deployment} to {target_host}:{target_port}");
+        }
+
+        let mut cmd = Command::new("kubectl");
+        cmd.args([
+            "--context",
+            KUBE_CONTEXT,
+            "--namespace",
+            namespace,
+            "exec",
+            &format!("deployment/{source_deployment}"),
+            "--",
+            "/bin/bash",
+            "-c",
+            &command,
+        ]);
+
+        let output = cmd.output().await.expect("kubectl should run");
+        if output.status.success() {
+            return;
+        }
+
+        sleep(Duration::from_millis(500)).await;
     }
 }
 

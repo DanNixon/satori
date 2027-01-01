@@ -122,11 +122,13 @@ objects = [
                             ],
                             'volumeMounts': [
                                 {'name': 'config', 'mountPath': '/config', 'readOnly': True},
+                                {'name': 'storage', 'mountPath': '/data'},
                             ],
                         },
                     ],
                     'volumes': [
                         {'name': 'config', 'configMap': {'name': 'satori-archiver-config'}},
+                        {'name': 'storage', 'emptyDir': {}},
                     ],
                 },
             },
@@ -275,27 +277,11 @@ streams_dir = os.path.join(test_dir, 'streams')
 if os.path.exists(streams_dir):
     for stream_path in sorted(listdir(streams_dir)):
         filename = os.path.basename(stream_path)
-        if not filename.endswith('.m3u8'):
+        if not filename.endswith('.sh'):
             continue
 
-        stream_name = filename[:-len('.m3u8')]
-        playlist = str(read_file(stream_path))
-
-        segments = []
-        for line in playlist.splitlines():
-            stripped = line.strip()
-            if stripped and not stripped.startswith('#'):
-                segments.append(stripped)
-
-        script = "#!/bin/sh\nset -eu\nmkdir -p /www\n"
-        script += "cat > /www/stream.m3u8 <<'STREAM_EOF'\n"
-        script += playlist
-        if not playlist.endswith('\n'):
-            script += '\n'
-        script += 'STREAM_EOF\n'
-        for segment in segments:
-            script += "printf 'Dummy MPEG-TS segment\\n' > '/www/%s'\n" % segment
-        script += 'exec httpd -f -p 8000 -h /www\n'
+        stream_name = filename[:-len('.sh')]
+        script = str(read_file(stream_path))
 
         resource_name = 'dummy-hls-' + stream_name
         script_config_map = resource_name + '-script'

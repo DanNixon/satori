@@ -1,73 +1,25 @@
-use satori_testing_utils::{DummyHlsServer, DummyStreamParams, GarageDriver};
-use std::{
-    fs::File,
-    io::{Read, Write},
-    time::Duration,
+use satori_testing_utils::{
+    ARCHIVER_SERVICE_URL, DummyStreamParams, EVENT_PROCESSOR_STATE_DIR, EVENT_PROCESSOR_URL,
+    TestEnvironment, dummy_stream_url,
 };
-use tempfile::NamedTempFile;
+use std::time::Duration;
 
 #[tokio::test]
 #[ignore]
 async fn two() {
-    let garage = GarageDriver::default();
-    garage.wait_for_ready().await;
-    garage.set_credential_env_vars();
-    let s3_bucket = garage.create_bucket("satori").await;
-
-    let mut stream_1 = DummyHlsServer::new(
-        "stream 1".to_string(),
-        DummyStreamParams::new_ending_now(Duration::from_secs(6), 100).into(),
-    )
-    .await;
-
-    let event_processor_state_store = tempfile::tempdir().unwrap();
-
-    let archiver_config_file = {
-        let contents = indoc::indoc!(
+    let env = TestEnvironment::builder()
+        .with_s3()
+        .stream(
+            "camera1",
+            DummyStreamParams::new_ending_now(Duration::from_secs(6), 100),
+        )
+        .archiver_config(
             r#"
             url = "s3://satori/"
             encryption_key = [241, 82, 51, 229, 138, 74, 52, 87, 107, 37, 119, 249, 154, 52, 31, 64, 7, 107, 210, 255, 31, 171, 98, 129, 70, 163, 132, 168, 166, 75, 18, 88]
-            "#
-        );
-
-        let file = NamedTempFile::new().unwrap();
-        file.as_file().write_all(contents.as_bytes()).unwrap();
-        file
-    };
-
-    let satori_archiver = satori_testing_utils::CargoBinaryRunner::new(
-        "satori-archiver".to_string(),
-        vec![
-            "--storage".to_string(),
-            archiver_config_file.path().display().to_string(),
-            "--api-address".to_string(),
-            "127.0.0.1:8001".to_string(),
-            "--observability-address".to_string(),
-            "127.0.0.1:9091".to_string(),
-        ],
-        vec![
-            ("AWS_ENDPOINT".to_string(), garage.endpoint()),
-            ("AWS_ALLOW_HTTP".to_string(), "true".to_string()),
-            ("AWS_ACCESS_KEY_ID".to_string(), garage.key_id().to_string()),
-            (
-                "AWS_SECRET_ACCESS_KEY".to_string(),
-                garage.secret_key().to_string(),
-            ),
-            ("AWS_REGION".to_string(), garage.region().to_string()),
-            (
-                "AWS_DEFAULT_REGION".to_string(),
-                garage.region().to_string(),
-            ),
-        ],
-    );
-
-    // Wait for the archiver to start
-    satori_testing_utils::wait_for_url("http://localhost:9091", Duration::from_secs(600))
-        .await
-        .expect("archiver should be running");
-
-    let event_processor_config_file = {
-        let contents = format!(
+            "#,
+        )
+        .event_processor_config(format!(
             indoc::indoc!(
                 r#"
                 state_store = "{}"
@@ -75,7 +27,7 @@ async fn two() {
                 archive_retry_interval = 60  # seconds
                 archive_failed_task_ttl = 600  # seconds
                 event_ttl = 5  # seconds
-                storage_api_urls = [ "http://127.0.0.1:8001" ]
+                storage_api_urls = [ "{}" ]
 
                 [triggers.fallback]
                 cameras = ["camera1"]
@@ -88,42 +40,20 @@ async fn two() {
                 url = "{}"
                 "#
             ),
-            event_processor_state_store.path().display(),
-            stream_1.stream_address(),
-        );
-
-        let file = NamedTempFile::new().unwrap();
-        file.as_file().write_all(contents.as_bytes()).unwrap();
-        file
-    };
-
-    let satori_event_processor = satori_testing_utils::CargoBinaryRunner::new(
-        "satori-event-processor".to_string(),
-        vec![
-            "--config".to_string(),
-            event_processor_config_file.path().display().to_string(),
-            "--http-server-address".to_string(),
-            "127.0.0.1:8000".to_string(),
-            "--observability-address".to_string(),
-            "127.0.0.1:9090".to_string(),
-        ],
-        vec![],
-    );
-
-    // Wait for the event processor to start
-    satori_testing_utils::wait_for_url("http://localhost:9090", Duration::from_secs(600))
-        .await
-        .expect("event processor should be running");
-    satori_testing_utils::wait_for_url("http://localhost:8000", Duration::from_secs(600))
-        .await
-        .expect("event processor should be running");
+            EVENT_PROCESSOR_STATE_DIR,
+            ARCHIVER_SERVICE_URL,
+            dummy_stream_url("camera1"),
+        ))
+        .start()
+        .await;
 
     // Trigger an event via HTTP
+    // 45s pre + 5s post covers 8 segments of the live 6s-segment stream.
     let http_client = reqwest::Client::new();
     http_client
-        .post("http://localhost:8000/trigger")
+        .post(format!("{EVENT_PROCESSOR_URL}/trigger"))
         .header("Content-Type", "application/json")
-        .body(r#"{"id": "test", "reason": "test", "cameras": ["camera1"], "pre": 50, "post": 5 }"#)
+        .body(r#"{"id": "test", "reason": "test", "cameras": ["camera1"], "pre": 45, "post": 5 }"#)
         .send()
         .await
         .unwrap();
@@ -131,29 +61,21 @@ async fn two() {
     tokio::time::sleep(Duration::from_secs(2)).await;
 
     // Ensure event state file is not empty
-    let mut events_file_contents = String::new();
-    let mut event_processor_events_file = File::open(
-        event_processor_state_store
-            .path()
-            .join("active_events.json"),
-    )
-    .unwrap();
-    event_processor_events_file
-        .read_to_string(&mut events_file_contents)
-        .unwrap();
-    assert!(events_file_contents != "[]");
+    assert!(env.event_processor_state().await != "[]");
 
     tokio::time::sleep(Duration::from_secs(2)).await;
 
     // Check event metadata is stored in S3
-    let s3_events = s3_bucket
+    let s3_events = env
+        .s3_bucket()
         .list("events/".to_string(), Some("/".to_string()))
         .await
         .unwrap();
     assert_eq!(s3_events[0].contents.len(), 1);
 
     // Check segments are stored in S3
-    let s3_segments_camera1 = s3_bucket
+    let s3_segments_camera1 = env
+        .s3_bucket()
         .list("segments/camera1/".to_string(), Some("/".to_string()))
         .await
         .unwrap();
@@ -164,20 +86,7 @@ async fn two() {
     tokio::time::sleep(Duration::from_secs(20)).await;
 
     // Ensure event state file is empty
-    let mut events_file_contents = String::new();
-    let mut event_processor_events_file = File::open(
-        event_processor_state_store
-            .path()
-            .join("active_events.json"),
-    )
-    .unwrap();
-    event_processor_events_file
-        .read_to_string(&mut events_file_contents)
-        .unwrap();
-    assert!(events_file_contents == "[]");
+    assert!(env.event_processor_state().await == "[]");
 
-    satori_event_processor.stop();
-    satori_archiver.stop();
-
-    stream_1.stop().await;
+    env.shutdown().await;
 }

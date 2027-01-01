@@ -22,24 +22,28 @@ async fn poc() {
             "#,
         )
         .event_processor_config(format!(
-            r#"
-            state_store = "{EVENT_PROCESSOR_STATE_DIR}"
-            event_process_interval = 10
-            archive_retry_interval = 60
-            archive_failed_task_ttl = 600
-            event_ttl = 5
-            storage_api_urls = [ "{ARCHIVER_SERVICE_URL}" ]
+            indoc::indoc!(
+                r#"
+                state_store = "{}"
+                event_process_interval = 10  # seconds
+                archive_retry_interval = 60  # seconds
+                archive_failed_task_ttl = 600  # seconds
+                event_ttl = 5  # seconds
+                storage_api_urls = [ "{}" ]
 
-            [triggers.fallback]
-            cameras = ["camera1"]
-            reason = "Unknown"
-            pre = 10
-            post = 5
+                [triggers.fallback]
+                cameras = ["camera1"]
+                reason = "Unknown"
+                pre = 10
+                post = 5
 
-            [[cameras]]
-            name = "camera1"
-            url = "{}"
-            "#,
+                [[cameras]]
+                name = "camera1"
+                url = "{}"
+                "#
+            ),
+            EVENT_PROCESSOR_STATE_DIR,
+            ARCHIVER_SERVICE_URL,
             dummy_stream_url("camera1"),
         ))
         .start()
