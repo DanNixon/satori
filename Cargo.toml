@@ -35,10 +35,10 @@ image = { version = "0.25.10", default-features = false }
 imageproc = { version = "0.27.0", default-features = false }
 jiff = { version = "1", default-features = false, features = ["std", "serde"] }
 m3u8-rs = "6.0.0"
-metrics = "0.24.3"
-metrics-exporter-prometheus = "0.18.1"
+metrics = "0.25.1"
+metrics-exporter-prometheus = "0.19.0"
 miette = "7.6.0"
-nix = { version = "0.31.2", features = ["process", "signal"] }
+nix = { version = "0.32.0", features = ["process", "signal"] }
 object_store = { version = "0.14.0", features = ["aws"] }
 qrcode = "0.15.0"
 rand = "0.10.0"
