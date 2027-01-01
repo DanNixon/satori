@@ -1,0 +1,19 @@
+# ctlptl cluster definition for the integration test environment.
+apiVersion: ctlptl.dev/v1alpha1
+kind: Cluster
+name: kind-satori-integration-tests
+product: kind
+kindV1Alpha4Cluster:
+  nodes:
+    - role: control-plane
+      extraPortMappings:
+        - containerPort: 30900
+          hostPort: 3900
+        - containerPort: 30800
+          hostPort: 8000
+        - containerPort: 30909
+          hostPort: 9090
+        - containerPort: 30801
+          hostPort: 8001
+        - containerPort: 30802
+          hostPort: 8002

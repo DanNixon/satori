@@ -1,0 +1,542 @@
+# Tiltfile for the integration test environment.
+#
+# Builds the Satori component images with Nix and loads them into the kind
+# cluster, then deploys Garage, simulated cameras, agents, the event processor
+# and the S3-backed archiver.
+
+cluster_context = 'kind-satori-integration-tests'
+kind_cluster_name = 'satori-integration-tests'
+
+allow_k8s_contexts(cluster_context)
+disable_snapshots()
+bucket_name = 'satori-integration'
+
+# Build an image from the Nix container-image package and load it into kind
+# under the image reference Tilt expects.
+custom_build(
+    'satori-agent',
+    'set -eu; out=$(nix build "..#satori-agent-container-image" --no-link --print-out-paths); skopeo copy "docker-archive:$out" "docker-daemon:$EXPECTED_REF"; kind load docker-image "$EXPECTED_REF" --name ' + kind_cluster_name,
+    deps = [
+        '../Cargo.toml',
+        '../Cargo.lock',
+        '../satori-common',
+        '../satori-agent',
+    ],
+    skips_local_docker = True,
+    disable_push = True,
+)
+
+custom_build(
+    'satori-archiver',
+    'set -eu; out=$(nix build "..#satori-archiver-container-image" --no-link --print-out-paths); skopeo copy "docker-archive:$out" "docker-daemon:$EXPECTED_REF"; kind load docker-image "$EXPECTED_REF" --name ' + kind_cluster_name,
+    deps = [
+        '../Cargo.toml',
+        '../Cargo.lock',
+        '../satori-common',
+        '../satori-storage',
+        '../satori-archiver',
+    ],
+    skips_local_docker = True,
+    disable_push = True,
+)
+
+custom_build(
+    'satori-event-processor',
+    'set -eu; out=$(nix build "..#satori-event-processor-container-image" --no-link --print-out-paths); skopeo copy "docker-archive:$out" "docker-daemon:$EXPECTED_REF"; kind load docker-image "$EXPECTED_REF" --name ' + kind_cluster_name,
+    deps = [
+        '../Cargo.toml',
+        '../Cargo.lock',
+        '../satori-common',
+        '../satori-event-processor',
+    ],
+    skips_local_docker = True,
+    disable_push = True,
+)
+
+custom_build(
+    'satori-camera-simulator',
+    'set -eu; out=$(nix build "..#satori-camera-simulator-container-image" --no-link --print-out-paths); skopeo copy "docker-archive:$out" "docker-daemon:$EXPECTED_REF"; kind load docker-image "$EXPECTED_REF" --name ' + kind_cluster_name,
+    deps = [
+        '../Cargo.toml',
+        '../Cargo.lock',
+        '../satori-common',
+        '../satori-camera-simulator',
+    ],
+    skips_local_docker = True,
+    disable_push = True,
+)
+
+garage_access_key = 'garageadmin'
+garage_secret_key = 'garageadminsecret'
+
+garage_config = """
+metadata_dir = "/tmp/meta"
+data_dir = "/tmp/data"
+db_engine = "sqlite"
+
+replication_factor = 1
+
+rpc_bind_addr = "[::]:3901"
+rpc_secret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+[s3_api]
+s3_region = "garage"
+api_bind_addr = "[::]:3900"
+
+[admin]
+api_bind_addr = "[::]:3903"
+"""
+
+agent_config_1 = """
+video_directory = "/tmp/video"
+ffmpeg_restart_delay = 2
+
+[stream]
+url = "rtsp://satori-camera-simulator-1:8554/live/stream"
+ffmpeg_input_args = ["-rtsp_transport", "tcp"]
+hls_segment_time = 2
+hls_retained_segment_count = 60
+"""
+
+agent_config_2 = """
+video_directory = "/tmp/video"
+ffmpeg_restart_delay = 2
+
+[stream]
+url = "rtsp://satori-camera-simulator-2:8554/live/stream"
+ffmpeg_input_args = ["-rtsp_transport", "tcp"]
+hls_segment_time = 2
+hls_retained_segment_count = 60
+"""
+
+archiver_config = """
+url = "s3://satori-integration/"
+encryption_key = [241, 82, 51, 229, 138, 74, 52, 87, 107, 37, 119, 249, 154, 52, 31, 64, 7, 107, 210, 255, 31, 171, 98, 129, 70, 163, 132, 168, 166, 75, 18, 88]
+"""
+
+event_processor_config = """
+state_store = "/tmp/state"
+event_process_interval = 1
+archive_retry_interval = 5
+archive_failed_task_ttl = 60
+event_ttl = 5
+storage_api_urls = ["http://satori-archiver:8000"]
+
+[triggers.fallback]
+cameras = ["camera1", "camera2"]
+reason = "Unknown"
+pre = 60
+post = 60
+
+[[cameras]]
+name = "camera1"
+url = "http://satori-agent-1:8000/hls/stream.m3u8"
+
+[[cameras]]
+name = "camera2"
+url = "http://satori-agent-2:8000/hls/stream.m3u8"
+"""
+
+
+def camera_simulator_deployment(name, text):
+    return {
+        'apiVersion': 'apps/v1',
+        'kind': 'Deployment',
+        'metadata': {'name': name},
+        'spec': {
+            'replicas': 1,
+            'selector': {'matchLabels': {'app': name}},
+            'template': {
+                'metadata': {'labels': {'app': name}},
+                'spec': {
+                    'containers': [
+                        {
+                            'name': 'simulator',
+                            'image': 'satori-camera-simulator',
+                            'args': [
+                                '--text',
+                                text,
+                                '--resolution',
+                                '320x240',
+                                '--fps',
+                                '5',
+                            ],
+                            'ports': [
+                                {'name': 'rtsp', 'containerPort': 8554},
+                            ],
+                            'readinessProbe': {
+                                'tcpSocket': {'port': 8554},
+                                'periodSeconds': 1,
+                            },
+                        },
+                    ],
+                },
+            },
+        },
+    }
+
+
+def service(name, ports, node_port = False):
+    spec = {
+        'selector': {'app': name},
+        'ports': ports,
+    }
+    if node_port:
+        spec['type'] = 'NodePort'
+    return {
+        'apiVersion': 'v1',
+        'kind': 'Service',
+        'metadata': {'name': name},
+        'spec': spec,
+    }
+
+
+def agent_deployment(name, config):
+    return {
+        'apiVersion': 'apps/v1',
+        'kind': 'Deployment',
+        'metadata': {'name': name},
+        'spec': {
+            'replicas': 1,
+            'selector': {'matchLabels': {'app': name}},
+            'template': {
+                'metadata': {'labels': {'app': name}},
+                'spec': {
+                    'containers': [
+                        {
+                            'name': 'agent',
+                            'image': 'satori-agent',
+                            'args': ['--config', '/config/config.toml'],
+                            'ports': [
+                                {'name': 'http', 'containerPort': 8000},
+                                {'name': 'metrics', 'containerPort': 9090},
+                            ],
+                            'readinessProbe': {
+                                'httpGet': {'path': '/hls', 'port': 8000},
+                                'periodSeconds': 2,
+                            },
+                            'volumeMounts': [
+                                {
+                                    'name': 'config',
+                                    'mountPath': '/config',
+                                    'readOnly': True,
+                                },
+                                {
+                                    'name': 'video',
+                                    'mountPath': '/tmp/video',
+                                },
+                            ],
+                        },
+                    ],
+                    'volumes': [
+                        {
+                            'name': 'config',
+                            'configMap': {'name': name},
+                        },
+                        {'name': 'video', 'emptyDir': {}},
+                    ],
+                },
+            },
+        },
+    }
+
+
+objects = [
+    # Garage
+    {
+        'apiVersion': 'v1',
+        'kind': 'ConfigMap',
+        'metadata': {'name': 'garage'},
+        'data': {'garage.toml': garage_config},
+    },
+    {
+        'apiVersion': 'v1',
+        'kind': 'Service',
+        'metadata': {'name': 'garage'},
+        'spec': {
+            'type': 'NodePort',
+            'selector': {'app': 'garage'},
+            'ports': [
+                {
+                    'name': 's3',
+                    'port': 3900,
+                    'targetPort': 3900,
+                    'nodePort': 30900,
+                },
+            ],
+        },
+    },
+    {
+        'apiVersion': 'apps/v1',
+        'kind': 'Deployment',
+        'metadata': {'name': 'garage'},
+        'spec': {
+            'replicas': 1,
+            'selector': {'matchLabels': {'app': 'garage'}},
+            'template': {
+                'metadata': {'labels': {'app': 'garage'}},
+                'spec': {
+                    'containers': [
+                        {
+                            'name': 'garage',
+                            'image': 'docker.io/dxflrs/garage:v2.4.1',
+                            'args': [
+                                '/garage',
+                                '-c',
+                                '/config/garage.toml',
+                                'server',
+                                '--single-node',
+                                '--default-access-key',
+                            ],
+                            'env': [
+                                {
+                                    'name': 'GARAGE_DEFAULT_ACCESS_KEY',
+                                    'value': garage_access_key,
+                                },
+                                {
+                                    'name': 'GARAGE_DEFAULT_SECRET_KEY',
+                                    'value': garage_secret_key,
+                                },
+                                {
+                                    'name': 'GARAGE_ALLOW_WORLD_READABLE_SECRETS',
+                                    'value': 'true',
+                                },
+                                {
+                                    'name': 'GARAGE_CONFIG_FILE',
+                                    'value': '/config/garage.toml',
+                                },
+                            ],
+                            'ports': [
+                                {'name': 's3', 'containerPort': 3900},
+                                {'name': 'admin', 'containerPort': 3903},
+                            ],
+                            'readinessProbe': {
+                                'httpGet': {'path': '/health', 'port': 3903},
+                                'periodSeconds': 1,
+                            },
+                            'volumeMounts': [
+                                {
+                                    'name': 'config',
+                                    'mountPath': '/config',
+                                    'readOnly': True,
+                                },
+                                {'name': 'meta', 'mountPath': '/tmp/meta'},
+                                {'name': 'data', 'mountPath': '/tmp/data'},
+                            ],
+                        },
+                    ],
+                    'volumes': [
+                        {'name': 'config', 'configMap': {'name': 'garage'}},
+                        {'name': 'meta', 'emptyDir': {}},
+                        {'name': 'data', 'emptyDir': {}},
+                    ],
+                },
+            },
+        },
+    },
+
+    # Camera simulators
+    camera_simulator_deployment('satori-camera-simulator-1', 'camera1'),
+    service(
+        'satori-camera-simulator-1',
+        [{'name': 'rtsp', 'port': 8554, 'targetPort': 8554}],
+    ),
+    camera_simulator_deployment('satori-camera-simulator-2', 'camera2'),
+    service(
+        'satori-camera-simulator-2',
+        [{'name': 'rtsp', 'port': 8554, 'targetPort': 8554}],
+    ),
+
+    # Agents
+    {
+        'apiVersion': 'v1',
+        'kind': 'ConfigMap',
+        'metadata': {'name': 'satori-agent-1'},
+        'data': {'config.toml': agent_config_1},
+    },
+    agent_deployment('satori-agent-1', agent_config_1),
+    service(
+        'satori-agent-1',
+        [{'name': 'http', 'port': 8000, 'targetPort': 8000, 'nodePort': 30801}],
+        node_port = True,
+    ),
+    {
+        'apiVersion': 'v1',
+        'kind': 'ConfigMap',
+        'metadata': {'name': 'satori-agent-2'},
+        'data': {'config.toml': agent_config_2},
+    },
+    agent_deployment('satori-agent-2', agent_config_2),
+    service(
+        'satori-agent-2',
+        [{'name': 'http', 'port': 8000, 'targetPort': 8000, 'nodePort': 30802}],
+        node_port = True,
+    ),
+
+    # Archiver
+    {
+        'apiVersion': 'v1',
+        'kind': 'ConfigMap',
+        'metadata': {'name': 'satori-archiver'},
+        'data': {'storage.toml': archiver_config},
+    },
+    {
+        'apiVersion': 'apps/v1',
+        'kind': 'Deployment',
+        'metadata': {'name': 'satori-archiver'},
+        'spec': {
+            'replicas': 1,
+            'selector': {'matchLabels': {'app': 'satori-archiver'}},
+            'template': {
+                'metadata': {'labels': {'app': 'satori-archiver'}},
+                'spec': {
+                    'containers': [
+                        {
+                            'name': 'archiver',
+                            'image': 'satori-archiver',
+                            'args': ['--storage', '/config/storage.toml'],
+                            'env': [
+                                {'name': 'AWS_ENDPOINT', 'value': 'http://garage:3900'},
+                                {'name': 'AWS_ALLOW_HTTP', 'value': 'true'},
+                                {
+                                    'name': 'AWS_ACCESS_KEY_ID',
+                                    'value': garage_access_key,
+                                },
+                                {
+                                    'name': 'AWS_SECRET_ACCESS_KEY',
+                                    'value': garage_secret_key,
+                                },
+                                {'name': 'AWS_REGION', 'value': 'garage'},
+                                {'name': 'AWS_DEFAULT_REGION', 'value': 'garage'},
+                            ],
+                            'ports': [
+                                {'name': 'http', 'containerPort': 8000},
+                                {'name': 'metrics', 'containerPort': 9090},
+                            ],
+                            'readinessProbe': {
+                                'httpGet': {'path': '/metrics', 'port': 9090},
+                                'periodSeconds': 1,
+                            },
+                            'volumeMounts': [
+                                {
+                                    'name': 'config',
+                                    'mountPath': '/config',
+                                    'readOnly': True,
+                                },
+                            ],
+                        },
+                    ],
+                    'volumes': [
+                        {'name': 'config', 'configMap': {'name': 'satori-archiver'}},
+                    ],
+                },
+            },
+        },
+    },
+    service(
+        'satori-archiver',
+        [{'name': 'http', 'port': 8000, 'targetPort': 8000}],
+    ),
+
+    # Event processor
+    {
+        'apiVersion': 'v1',
+        'kind': 'ConfigMap',
+        'metadata': {'name': 'satori-event-processor'},
+        'data': {'config.toml': event_processor_config},
+    },
+    {
+        'apiVersion': 'apps/v1',
+        'kind': 'Deployment',
+        'metadata': {'name': 'satori-event-processor'},
+        'spec': {
+            'replicas': 1,
+            'selector': {'matchLabels': {'app': 'satori-event-processor'}},
+            'template': {
+                'metadata': {'labels': {'app': 'satori-event-processor'}},
+                'spec': {
+                    'containers': [
+                        {
+                            'name': 'event-processor',
+                            'image': 'satori-event-processor',
+                            'args': ['--config', '/config/config.toml'],
+                            'ports': [
+                                {'name': 'http', 'containerPort': 8000},
+                                {'name': 'metrics', 'containerPort': 9090},
+                            ],
+                            'readinessProbe': {
+                                'httpGet': {'path': '/metrics', 'port': 9090},
+                                'periodSeconds': 1,
+                            },
+                            'volumeMounts': [
+                                {
+                                    'name': 'config',
+                                    'mountPath': '/config',
+                                    'readOnly': True,
+                                },
+                                {
+                                    'name': 'state',
+                                    'mountPath': '/tmp/state',
+                                },
+                            ],
+                        },
+                    ],
+                    'volumes': [
+                        {
+                            'name': 'config',
+                            'configMap': {'name': 'satori-event-processor'},
+                        },
+                        {'name': 'state', 'emptyDir': {}},
+                    ],
+                },
+            },
+        },
+    },
+    service(
+        'satori-event-processor',
+        [
+            {
+                'name': 'http',
+                'port': 8000,
+                'targetPort': 8000,
+                'nodePort': 30800,
+            },
+            {
+                'name': 'metrics',
+                'port': 9090,
+                'targetPort': 9090,
+                'nodePort': 30909,
+            },
+        ],
+        node_port = True,
+    ),
+]
+
+k8s_yaml(encode_yaml_stream(objects))
+
+# Create the fixed integration test bucket once Garage is ready.
+local_resource(
+    'garage-bucket',
+    'set -eu; kubectl wait --for=condition=available deployment/garage --timeout=120s; if ! kubectl exec deployment/garage -- /garage -c /config/garage.toml bucket info ' + bucket_name + ' >/dev/null 2>&1; then kubectl exec deployment/garage -- /garage -c /config/garage.toml bucket create ' + bucket_name + '; fi; kubectl exec deployment/garage -- /garage -c /config/garage.toml bucket allow --read --write --owner ' + bucket_name + ' --key ' + garage_access_key,
+    resource_deps = ['garage'],
+)
+
+k8s_resource('garage')
+k8s_resource('satori-camera-simulator-1')
+k8s_resource('satori-camera-simulator-2')
+k8s_resource(
+    'satori-agent-1',
+    resource_deps = ['satori-camera-simulator-1'],
+)
+k8s_resource(
+    'satori-agent-2',
+    resource_deps = ['satori-camera-simulator-2'],
+)
+k8s_resource(
+    'satori-archiver',
+    resource_deps = ['garage', 'garage-bucket'],
+)
+k8s_resource(
+    'satori-event-processor',
+    resource_deps = ['satori-archiver', 'satori-agent-1', 'satori-agent-2'],
+)

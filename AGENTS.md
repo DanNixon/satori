@@ -34,7 +34,7 @@ All Rust commands are run from the workspace root.
 | Dependency policy | `just check-deny` |
 | Lint | `just check-clippy` (`cargo clippy --all-targets -- -D warnings`) |
 | Unit tests | `just check-test` (`cargo test`) |
-| Integration tests | `cargo test -p satori-integration-tests integration_tests -- --ignored --test-threads=1` |
+| Integration tests | `cargo test -p satori-integration-tests integration_tests -- --ignored --test-threads=1` (with `just -f integration-tests/Justfile start`) |
 | Single crate tests | `cargo test -p <crate>` |
 
 `just check` runs `check-nix-fmt` → `check-rust-fmt` → `check-typos` → `check-mdl` → `check-deny` → `check-clippy` → `check-test` and all must pass.
@@ -62,16 +62,18 @@ The `satori-integration-tests` crate holds end-to-end tests under `src/integrati
 
 Gotchas that will cost you time:
 
-- **`cargo test` requires the test dependencies to be running.**
-  Start them with `just -f dev-dependencies/Justfile start`, which runs `ctlptl apply -f dev-dependencies/ctlptl.yaml` (creates kind cluster `kind-satori-dev` and maps host port `3900`) and `tilt ci -f dev-dependencies/Tiltfile` (use `tilt up -f dev-dependencies/Tiltfile` to keep the Tilt UI running while it deploys Garage on `localhost:3900`).
+- **Unit tests (`cargo test`) require Garage to be running.**
+  Start it with `just -f dev-dependencies/Justfile start`, which runs `ctlptl apply -f dev-dependencies/ctlptl.yaml` (creates kind cluster `kind-satori-dev` and maps host port `3900`) and `tilt ci -f dev-dependencies/Tiltfile` (use `tilt up -f dev-dependencies/Tiltfile` to keep the Tilt UI running while it deploys Garage on `localhost:3900`).
   The `satori-storage` provider tests connect to that Garage instance via the `satori_testing_utils::garage` helpers (`satori-testing-utils/src/garage.rs`); without it the S3 tests fail immediately when connecting to `localhost:3900`.
   Add future test dependencies as resources in `dev-dependencies/Tiltfile`.
   Tear down with `just -f dev-dependencies/Justfile stop` (`ctlptl delete -f dev-dependencies/ctlptl.yaml`).
-- **Integration tests are `#[ignore]`d** and must be run explicitly with `-- --ignored`.
-  They bind fixed ports (`8000`, `8001`, `9090`, `9091`) and share one Garage instance, hence CI's `--test-threads=1`.
-- **Integration tests launch release builds implicitly.**
-  `CargoBinaryRunner` (`satori-testing-utils/src/cargo.rs`) runs `cargo run --bin <name> --release` for each component under test, so the first run compiles in release mode (slow).
-  Binaries are stopped with SIGINT on drop.
+- **Integration tests are `#[ignore]`d** and need their own cluster.
+  Start it with `just -f integration-tests/Justfile start` (creates kind cluster `kind-satori-integration-tests` and brings up Garage, two camera simulators, two agents, the event processor and an S3-backed archiver through Tilt).
+  The Tiltfile builds the Nix container images and loads them into kind with `skopeo` and `kind load`.
+  Tests run on the host against fixed ports (`8000`, `8001`, `8002`, `9090`, and Garage on `3900`), share the fixed `satori-integration` bucket (cleared before each test) and must run serially with `--test-threads=1`.
+  Tear down with `just -f integration-tests/Justfile stop`.
+- **Integration tests exercise live simulated cameras.**
+  Agent HLS playlists and archived event timestamps are wall-clock relative, so tests wait for segments to appear and assert event structure/contents rather than exact historical timestamps.
 - **`unused_crate_dependencies = "deny"` is set in every crate.**
   If you remove the last use of a dependency you must also remove it from that crate's `Cargo.toml`, or compilation fails.
   Same in reverse: adding a dependency to `Cargo.toml` but not using it fails the build.
@@ -80,12 +82,10 @@ Gotchas that will cost you time:
 
 Test helpers live in `satori-testing-utils`:
 
-- `DummyHlsServer` — serves a synthetic HLS playlist + dummy `.ts` segments on a random port in 8000-8999; stands in for a camera's agent.
-- `DummyStreamParams::new(start_time, segment_duration, count)` for historical streams, `new_ending_now(...)` for live-ish streams.
-- `satori_testing_utils::garage` — S3 test backend helpers for storage unit tests and integration tests (connects to the Garage started by `dev-dependencies/Tiltfile`).
-- `CargoBinaryRunner`, `wait_for_url`.
+- `satori_testing_utils::garage` — S3 test backend helpers (`create_bucket`, `bucket`, `clear_bucket`, `set_credential_env_vars`) for storage unit tests and integration tests.
 
-The `dev-dependencies/` directory contains the cluster definition, `Tiltfile`, `Justfile` and README for the external services required by the tests.
+The `dev-dependencies/` directory contains the cluster definition, `Tiltfile`, `Justfile` and README for Garage, required by unit tests.
+The `integration-tests/` directory contains a separate cluster definition, `Tiltfile`, `Justfile` and README deploying the full stack required by end-to-end tests.
 
 ## Workspace layout
 
