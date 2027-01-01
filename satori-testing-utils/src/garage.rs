@@ -31,3 +31,24 @@ pub async fn create_bucket(name: &str) -> Box<Bucket> {
     .unwrap()
     .bucket
 }
+
+pub fn bucket(name: &str) -> Box<Bucket> {
+    Bucket::new(
+        name,
+        Region::Custom {
+            region: REGION.to_string(),
+            endpoint: endpoint(),
+        },
+        Credentials::new(Some(ACCESS_KEY), Some(SECRET_KEY), None, None, None).unwrap(),
+    )
+    .unwrap()
+    .with_path_style()
+}
+
+pub async fn clear_bucket(bucket: &Bucket) {
+    for page in bucket.list(String::new(), None).await.unwrap() {
+        for object in page.contents {
+            bucket.delete_object(object.key).await.unwrap();
+        }
+    }
+}

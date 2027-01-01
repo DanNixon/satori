@@ -71,8 +71,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: DeterminateSystems/nix-installer-action@v23
 
-      - name: Start test dependencies
-        run: nix develop --command just -f dev-dependencies/Justfile start
+      - name: Start test environment
+        run: nix develop --command just -f integration-tests/Justfile start
 
       - name: Integration tests
         run: nix develop --command cargo test -p satori-integration-tests integration_tests -- --ignored --test-threads=1

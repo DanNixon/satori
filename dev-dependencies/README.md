@@ -2,9 +2,6 @@
 
 External services required by the test suite run in a disposable local Kubernetes cluster managed by [ctlptl](https://github.com/tilt-dev/ctlptl) and [Tilt](https://tilt.dev/).
 
-Currently this is just Garage, used as the S3-compatible backend for the `satori-storage` provider tests and integration tests.
-More services can be added to the `Tiltfile` as needed.
-
 ## Files
 
 - `ctlptl.yaml` — defines the `kind` cluster (`kind-satori-dev`) and maps host ports into the cluster.
