@@ -5,7 +5,6 @@ db-urls = [ "https://github.com/rustsec/advisory-db" ]
 ignore = [
   "RUSTSEC-2026-0194",
   "RUSTSEC-2026-0195",
-  "RUSTSEC-2026-0543",
 ]
 
 [licenses]
