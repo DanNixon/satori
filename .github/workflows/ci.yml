@@ -21,25 +21,11 @@ jobs:
       - uses: actions/checkout@v7
       - uses: DeterminateSystems/nix-installer-action@v23
 
-      - name: Format
-        run: nix develop --command treefmt --fail-on-change
-
-      - name: cargo-deny
-        run: nix develop --command cargo deny check
-
-      - name: Clippy
-        run: nix develop --command cargo clippy --all-targets -- -D warnings
-
-      - name: Build
-        run: nix develop --command cargo build --all-targets
-
       - name: Start test dependencies
-        run: |
-          nix develop --command ctlptl apply -f dev-dependencies/ctlptl.yaml
-          nix develop --command tilt ci -f dev-dependencies/Tiltfile
+        run: nix develop --command just -f dev-dependencies/Justfile start
 
-      - name: Tests
-        run: nix develop --command cargo test
+      - name: Check
+        run: nix develop --command just check
 
   build-container-images:
     name: Build Container Images
@@ -64,9 +50,6 @@ jobs:
       - uses: actions/checkout@v7
       - uses: DeterminateSystems/nix-installer-action@v23
 
-      - name: Build package
-        run: nix build -L .#${{ matrix.package }}
-
       - name: Build container image
         run: |
           image="$(nix build -L .#${{ matrix.package }}-container-image --no-link --print-out-paths)"
@@ -89,9 +72,7 @@ jobs:
       - uses: DeterminateSystems/nix-installer-action@v23
 
       - name: Start test dependencies
-        run: |
-          nix develop --command ctlptl apply -f dev-dependencies/ctlptl.yaml
-          nix develop --command tilt ci -f dev-dependencies/Tiltfile
+        run: nix develop --command just -f dev-dependencies/Justfile start
 
       - name: Integration tests
         run: nix develop --command cargo test -p satori-integration-tests integration_tests -- --ignored --test-threads=1

@@ -24,16 +24,21 @@ All Rust commands are run from the workspace root.
 
 | Task | Command |
 | --- | --- |
-| Build | `cargo build --all-targets` |
-| Lint (CI gate) | `cargo clippy --all-targets -- -D warnings` |
-| Format (edits files) | `treefmt` |
-| Format check (CI gate) | `treefmt --fail-on-change` |
-| Dependency policy | `cargo deny check` |
-| Unit tests | `cargo test` |
+| Check all (CI gate) | `just check` |
+| Format (edits files) | `just fmt` |
+| Build | `just build` |
+| Nix format check | `just check-nix-fmt` |
+| Rust format check | `just check-rust-fmt` |
+| Typos | `just check-typos` |
+| Markdown lint | `just check-mdl` |
+| Dependency policy | `just check-deny` |
+| Lint | `just check-clippy` (`cargo clippy --all-targets -- -D warnings`) |
+| Unit tests | `just check-test` (`cargo test`) |
 | Integration tests | `cargo test -p satori-integration-tests integration_tests -- --ignored --test-threads=1` |
 | Single crate tests | `cargo test -p <crate>` |
 
-CI job order (must all pass): treefmt check → cargo-deny → clippy `-D warnings` → build → `cargo test` → container images → integration tests.
+`just check` runs `check-nix-fmt` → `check-rust-fmt` → `check-typos` → `check-mdl` → `check-deny` → `check-clippy` → `check-test` and all must pass.
+CI runs `just check`, builds the container images, then runs the integration tests.
 
 Packages and OCI container images are built via Nix (`pkgs.dockerTools.buildImage`), one `default.nix` per binary crate:
 
@@ -58,10 +63,10 @@ The `satori-integration-tests` crate holds end-to-end tests under `src/integrati
 Gotchas that will cost you time:
 
 - **`cargo test` requires the test dependencies to be running.**
-  Start them with `ctlptl apply -f dev-dependencies/ctlptl.yaml` (creates kind cluster `kind-satori-dev` and maps host port `3900`) and `tilt ci -f dev-dependencies/Tiltfile` (or `tilt up -f dev-dependencies/Tiltfile`, which deploys Garage on `localhost:3900`).
+  Start them with `just -f dev-dependencies/Justfile start`, which runs `ctlptl apply -f dev-dependencies/ctlptl.yaml` (creates kind cluster `kind-satori-dev` and maps host port `3900`) and `tilt ci -f dev-dependencies/Tiltfile` (use `tilt up -f dev-dependencies/Tiltfile` to keep the Tilt UI running while it deploys Garage on `localhost:3900`).
   The `satori-storage` provider tests connect to that Garage instance via the `satori_testing_utils::garage` helpers (`satori-testing-utils/src/garage.rs`); without it the S3 tests fail immediately when connecting to `localhost:3900`.
   Add future test dependencies as resources in `dev-dependencies/Tiltfile`.
-  Tear down with `ctlptl delete -f dev-dependencies/ctlptl.yaml`.
+  Tear down with `just -f dev-dependencies/Justfile stop` (`ctlptl delete -f dev-dependencies/ctlptl.yaml`).
 - **Integration tests are `#[ignore]`d** and must be run explicitly with `-- --ignored`.
   They bind fixed ports (`8000`, `8001`, `9090`, `9091`) and share one Garage instance, hence CI's `--test-threads=1`.
 - **Integration tests launch release builds implicitly.**
@@ -80,7 +85,7 @@ Test helpers live in `satori-testing-utils`:
 - `satori_testing_utils::garage` — S3 test backend helpers for storage unit tests and integration tests (connects to the Garage started by `dev-dependencies/Tiltfile`).
 - `CargoBinaryRunner`, `wait_for_url`.
 
-The `dev-dependencies/` directory contains the cluster definition, `Tiltfile` and README for the external services required by the tests.
+The `dev-dependencies/` directory contains the cluster definition, `Tiltfile`, `Justfile` and README for the external services required by the tests.
 
 ## Workspace layout
 
@@ -123,6 +128,6 @@ Storage URL schemes accepted by `Provider::new`: `memory:///`, `file://<path>`, 
 
 - **Errors**: binaries return `miette::Result` and wrap with `.into_diagnostic().wrap_err(...)`; libraries define `thiserror` error enums (e.g. `StorageError`/`StorageResult` in `satori-storage`).
 - **Observability**: each daemon has an `o11y.rs` using the `metrics` crate with a Prometheus exporter on the observability address; HTTP handlers increment counters tagged by path or endpoint name.
-- **Markdown**: linted by `mdl` with `.mdl_style.rb` (line-length rule MD013 disabled, MD007 indent 2, MD029 ordered). `typos` runs under treefmt with `--write-changes`, i.e. it auto-fixes spelling in place. Semantic line breaks should be used for markdown files and embedded markdown.
+- **Markdown**: linted by `mdl` with `.mdl_style.rb` (line-length rule MD013 disabled, MD007 indent 2, MD029 ordered) via `just check-mdl`. `typos` is checked by `just check-typos`; `just fmt` runs `typos --write-changes`, i.e. it auto-fixes spelling in place. Semantic line breaks should be used for markdown files and embedded markdown.
 - **Dependencies**: workspace-level `[workspace.dependencies]` in root `Cargo.toml`; crates inherit with `dep.workspace = true`. `cargo deny` enforces a license allowlist and ignores three specific RUSTSEC advisories in `deny.toml` — adding a dependency with a non-allowed license fails CI.
 - **Commit style**: short imperative summaries ("Add camera simulator", "Replace chrono with jiff for date and time handling"); dependabot PRs use conventional prefixes.
